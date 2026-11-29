@@ -15,6 +15,27 @@ released out of this file, from its dated `## [X.Y.Z] - YYYY-MM-DD` heading to t
 heading, and uses it as the GitHub release's text, with a link back here
 (`scripts/release-notes.mjs`). A release with no dated section is refused.
 
+## [Unreleased]
+
+The Stripe adapters move to Stripe's October API version. A host that leaves `apiVersion` unset,
+or passes `STRIPE_API_VERSION`, changes nothing: Stripe marks every change in that version as
+non-breaking, and none of them touches what the adapters send or read. A host that passes the
+old version by name has to change it, as below. The Stripe API version is outside what 1.0
+promises (README.md, "What 1.0 promises"), so this is a minor change.
+
+### Changed
+
+- **The Stripe adapters send API version `2026-10-28.endive`.** `STRIPE_API_VERSION` was
+  `2026-09-30.endive`. stripe-node 23.1.0 pins the new version, so a stripe-node client built on
+  `STRIPE_API_VERSION` keeps type-checking. The version adds fields (among them `alternatives`
+  beside a v2 Account's `requirements.entries`, which the adapters do not read) and removes
+  nothing.
+- **`apiVersion: "2026-09-30.endive"` is now refused.** The adapters accept only
+  `STRIPE_API_VERSION` (and `2025-03-31.basil` in test mode, to replay the recordings), so a host
+  that passed `"2026-09-30.endive"` to `fetchStripeClient` or `StripeCheckoutLinks` now gets a
+  type error, and `StripeKeyRefused` before anything is sent if the value arrives untyped. To
+  upgrade, drop the option or pass `STRIPE_API_VERSION`.
+
 ## [1.0.0] - 2026-11-28
 
 district-assurance 1.0.0 is 0.4.2's engine with a stable API. Nothing was removed or renamed, so a

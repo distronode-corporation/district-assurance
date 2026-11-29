@@ -9,7 +9,7 @@
 export type StripeMode = "test" | "live";
 
 /** The API version every adapter sends: create, read and expire keep one contract whatever the account's default. */
-export const STRIPE_API_VERSION = "2026-09-30.endive";
+export const STRIPE_API_VERSION = "2026-10-28.endive";
 
 /**
  * The older version the recorded test-mode runs were made on (test/fixtures/stripe-real/), kept

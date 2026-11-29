@@ -148,6 +148,8 @@ describe("assertStripeKey", () => {
     assert.equal(checkedApiVersion("test", STRIPE_BASIL_API_VERSION), STRIPE_BASIL_API_VERSION);
     assert.throws(() => checkedApiVersion("live", STRIPE_BASIL_API_VERSION), StripeKeyRefused);
     assert.throws(() => checkedApiVersion("test", "2024-01-01.acacia" as never), StripeKeyRefused);
+    // The previous endive is refused too (CHANGELOG.md, Unreleased): only the one version the SDK types allow.
+    for (const mode of ["test", "live"] as const) assert.throws(() => checkedApiVersion(mode, "2026-09-30.endive" as never), StripeKeyRefused);
     // An unknown mode is refused even on the default version, so no adapter is built in it.
     assert.throws(() => checkedApiVersion("preview" as never, undefined), /must be test or live/);
     assert.throws(() => links(fake().client, { mode: "preview" as never }), /must be test or live/);
