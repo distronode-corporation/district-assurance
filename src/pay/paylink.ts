@@ -34,7 +34,7 @@
 // Saved-card charges (PAY-4, `chargeSavedCard`): off unless Paylink's `savedCardCharges` is on, a
 // host call outside a flow charges the card the business already holds for the matched subject,
 // through the `savedCards` adapter, for a grant covering `payment.saved_card` (never below level 2)
-// and only the amount the caller confirmed. It is sent once; a lost answer is `unknown` (ADR-39).
+// and only the amount the caller confirmed. It is sent once; a lost answer is `unknown` (ADR-40).
 import type { AmountSource, EmailSender, InstantPaymentMethod, PaymentLinkCapabilities, PaymentLinkClose, PaymentMode, SavedCardCapabilities, SavedCardChargeResult, SubjectRecord } from "../core/adapters.ts";
 import type { JsonValue } from "../core/canonical.ts";
 import { isEmailAddress } from "../core/email.ts";

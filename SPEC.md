@@ -1,6 +1,6 @@
 # Specification
 
-Version 0 (pre-alpha). This document describes what the code in `src/` does today.
+Version 1, for district-assurance 1.x. This document describes what the code in `src/` does today.
 
 ## 1. Session state machine
 
@@ -3525,7 +3525,10 @@ page refusal is its HTML page):
   minute), counted on `rateLimit.clock`, the system clock by default and never the server's
   `clock`, which the demo fixes. Every request counts, whatever its route or answer. Over the limit:
   `429 rate_limited` with `Retry-After` in whole seconds to the window's end. `X-Forwarded-For` is
-  never read. At most `rateLimit.addresses` addresses are tracked (default 10,000); to make room,
+  never read, unless the host sets `trustProxy`: with `{addresses}` (addresses or CIDR ranges), on
+  a connection from one of them only, the caller is the header's last entry that is not one of
+  them; with `{hops}` (1 to 16), the entry that many from the end. A malformed entry, a chain
+  shorter than the hop count, or no entry outside the proxies counts the socket's address. At most `rateLimit.addresses` addresses are tracked (default 10,000); to make room,
   ended windows are dropped first, then the oldest.
 - **Body limits** per route: `stripeIdentity`, `stripePayments`, `stripeConnect`, `records`,
   `twilio` and `telnyx` 64 KiB each, `demo` 1 KiB (`bodyLimits` overrides each). An upload

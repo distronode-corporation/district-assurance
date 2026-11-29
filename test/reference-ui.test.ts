@@ -11,6 +11,8 @@ import { request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, describe, it, mock } from "node:test";
 
+import fc from "fast-check";
+
 import { createReferenceServer } from "../examples/reference-server/src/app.ts";
 import { DemoRuns, type RunView } from "../examples/reference-server/src/demo-runs.ts";
 import {
@@ -499,6 +501,10 @@ describe("reference UI: the page's checks (receipt-check.js, no DOM)", () => {
     assert.throws(() => canonicalJson({ a: "\ud800" }), TypeError);
   });
 
+  it("writes the same canonical JSON as the engine for any JSON value", () => {
+    fc.assert(fc.property(fc.jsonValue(), (value) => check.canonicalJson(value) === canonicalJson(value)));
+  });
+
   it("accepts the engine's receipt, as verifyReceipt does, and rejects every kind of change", async () => {
     assert.equal(verifyReceipt(receipt, keys), true);
     assert.deepEqual(await check.checkReceipt(receipt, keys), { ok: true, reason: "valid" });
@@ -571,6 +577,27 @@ describe("reference UI: the page's checks (receipt-check.js, no DOM)", () => {
     assert.equal(check.shortHash("abc"), "abc");
     assert.equal(check.shortHash("a".repeat(20)), "a".repeat(20));
     assert.equal(check.shortHash("a".repeat(21)), "aaaaaaaa...aaaaaaaa");
+  });
+
+  it("decodes base64url back to the same bytes, for any bytes", () => {
+    fc.assert(
+      fc.property(fc.uint8Array(), (bytes) => {
+        assert.deepEqual(check.base64urlToBytes(Buffer.from(bytes).toString("base64url")), bytes);
+      }),
+    );
+  });
+
+  it("refuses any text holding a character outside base64url's alphabet", () => {
+    // Any UTF-16 code unit, lone surrogates included (fast-check's "binary" unit draws whole code points).
+    const outside = fc
+      .integer({ min: 0, max: 0xffff })
+      .map((n) => String.fromCharCode(n))
+      .filter((c) => !/^[A-Za-z0-9_-]$/.test(c));
+    fc.assert(
+      fc.property(fc.string(), outside, fc.string(), (prefix, bad, suffix) => {
+        assert.throws(() => check.base64urlToBytes(prefix + bad + suffix), TypeError);
+      }),
+    );
   });
 });
 

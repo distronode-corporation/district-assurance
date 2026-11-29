@@ -1,8 +1,7 @@
 # Security model
 
 What the engine protects, what it trusts, the threats it is designed against, and what it leaves
-to the host. Pre-alpha: these are design intentions backed by tests where marked, not an audited
-claim.
+to the host. These are design intentions backed by tests where marked, not an audited claim.
 
 ## Assets
 
@@ -460,11 +459,11 @@ Large or slow requests, many requests from one address, and logs that leak what 
 **Controls (reference server, SPEC.md section 29):** a body limit per route, refused on the declared
 length before reading and cut off while streaming; deadlines to receive a request (408) and to
 answer it (503); a fixed-window rate limit per socket address, an IPv6 address counted by its /64 so
-one subscriber cannot rotate through it, that ignores `X-Forwarded-For` and tracks a bounded number
-of addresses; and one structured log entry per request that names the route pattern, never the path,
+one subscriber cannot rotate through it, that ignores `X-Forwarded-For` unless the host names the
+proxies it trusts (`trustProxy`, server-15), and tracks a bounded number of addresses; and one structured log entry per request that names the route pattern, never the path,
 and holds no header, query string or body, so signatures, call ids, receipt link tokens and upload
-link tokens stay out of the logs (tested). Left to the host: limits in front of the server (a proxy
-shares one address for all its callers here), and limits across replicas.
+link tokens stay out of the logs (tested). Left to the host: limits in front of the server (without
+`trustProxy`, a proxy shares one address for all its callers here), and limits across replicas.
 
 ### Skipping steps and widening grants
 
@@ -1303,11 +1302,14 @@ Webhook signature checks and event mapping (`src/webhooks/`).
 | server-5 | D | Slow or repeated requests tie the server up. | Per-route limits, request timeouts and a per-address rate limit. | covered | `reference-server.test.ts`: "limits each address to a number of requests per window, on the rate limit's clock"; `reference-server.test.ts`: "answers 503 when a request takes longer than its deadline"; `reference-server.test.ts`: "disconnects a client that sends its headers too slowly with a 408, in JSON, and logs it" |
 | server-6 | I | An error answer leaks engine detail. | 500 without detail; a demo run names an engine refusal and hides anything else. | covered | `reference-server.test.ts`: "answers 500 without detail when the engine fails"; `reference-ui.test.ts`: "ends a run on a step that throws, naming an engine refusal and hiding anything else" |
 | server-7 | I | Anyone who knows or guesses a call id fetches its receipt. | Receipts are served only at `/r/<token>`, a 256-bit token kept only as its hash; there is no route by call id. | covered | `reference-server.test.ts`: "serves a receipt only by its link token: the page, the JSON, and one 404 for everything else"; `reference-server.test.ts`: "are 256 random bits in base64url, and only their hash is kept" |
-| server-8 | S | A web page reaches the local demo through DNS rebinding. | The Host header must name this machine and port, on every route. | covered | `reference-ui.test.ts`: "refuses a Host header that is not this machine (DNS rebinding), and accepts the local names"; `reference-ui.test.ts`: "with the UI on, refuses a foreign Host on every route, the webhooks, receipts and key set included" |
+| server-8 | S | A web page reaches the local demo through DNS rebinding. | The Host header must name this machine (`127.0.0.1`, `localhost`, `[::1]` or the address the connection arrived on) and its port, on every route. | covered | `reference-ui.test.ts`: "refuses a Host header that is not this machine (DNS rebinding), and accepts the local names"; `reference-ui.test.ts`: "with the UI on, refuses a foreign Host on every route, the webhooks, receipts and key set included"; `reference-server-hosting.test.ts`: "refuses another address, another port, a name, and a socket that names no address" |
 | server-9 | I | A request reads a file outside the UI's allow-list. | A fixed allow-list; traversal, encodings and case tricks are refused. | covered | `reference-ui.test.ts`: "serves nothing outside the allow-list: traversal, encodings, case, other files" |
 | server-10 | E | Script injected into the demo page runs. | A strict CSP, no inline script, style or handlers, and hardening headers. | covered | `reference-ui.test.ts`: "keeps the page free of inline script, inline style and inline handlers, so the CSP holds"; `reference-ui.test.ts`: "serves every allow-listed file with its content type, the strict CSP and the hardening headers" |
 | server-11 | T | Another origin drives a demo run (cross-site request). | Demo routes refuse another origin and a non-JSON body. | covered | `reference-ui.test.ts`: "refuses an unknown flow, bad JSON, a non-JSON body and another origin" |
 | server-12 | R | The server forgets its records and ledger on restart. | Optional persistent stores on `node:sqlite` (`SqliteAuditLedger`, `SqliteRecordStore`), passing the ledger and record store contracts. They are opt-in: a host wires them in, and the server as `npm run serve` starts it stays in memory. | covered | `sqlite-stores.test.ts`: "keep the ledger, subjects and records across a restart, and the chain goes on"; `sqlite-stores.test.ts`: "SqliteAuditLedger on a file passes the AuditLedger contract"; `sqlite-stores.test.ts`: "SqliteRecordStore on a file passes the RecordStore contract" |
+| server-13 | S | A web page reaches a publicly hosted demo through DNS rebinding, or a broad allow-list lets any name in. | With `publicOrigins` (`PUBLIC_ORIGINS`), only a Host of a listed origin is served besides this machine's own; each origin is exactly `scheme://host[:port]`, and a wildcard, a path, credentials or a query are refused when the server is created. | covered | `reference-server-hosting.test.ts`: "serves a listed public Host on every route, and still refuses any other"; `reference-server-hosting.test.ts`: "refuses a wildcard, a path, credentials, a query, another scheme, a default port and upper case"; `reference-server-hosting.test.ts`: "without public origins, a public Host is refused as before" |
+| server-14 | T | Another origin drives a run on a publicly hosted demo, or a forwarded header talks the server into another scheme. | A run is started or stepped only from the listed origin whose Host the request came on (`http://` on this machine's names); no forwarded header is read for it. | covered | `reference-server-hosting.test.ts`: "starts and steps a run behind TLS only from the configured https origin"; `reference-server-hosting.test.ts`: "takes an http public origin on its own scheme only" |
+| server-15 | S | A client sends its own `X-Forwarded-For` to get a fresh rate-limit window, or to be logged as someone else. | The header is never read by default. With `trustProxy: {addresses}` it is read only on a connection from a listed proxy address or range, and the caller is its last entry that is not one; a direct client is counted by its socket address whatever it sends. With `trustProxy: {hops}` the socket is not checked, so it is only for a server whose one way in is through those proxies (the host enforces that, for example with a private network or a platform front end); the caller is the entry that many from the end. Either way, a malformed entry, or a chain shorter than the hop count, counts the socket's address. | covered | `reference-server-hosting.test.ts`: "never reads X-Forwarded-For by default: behind one proxy every visitor shares its window"; `reference-server-hosting.test.ts`: "from an untrusted connection, the header is ignored"; `reference-server-hosting.test.ts`: "by address: the last entry that is not a trusted proxy, and the socket when there is none"; `reference-server-hosting.test.ts`: "by hop count: that many entries from the end, and the socket when there are fewer" |
 
 ### Release
 
@@ -1315,7 +1317,7 @@ What is published, and how.
 
 | Id | STRIDE | Threat | Control | Status | Proof |
 |---|---|---|---|---|---|
-| release-1 | T | A published package differs from the reviewed source, or cannot be traced to it. | A release workflow (`release.yml`) with a reproducible pack, an exports smoke test, npm provenance and a signed SBOM attestation, which publishes every version from 0.1.0 on. Open until the first publish (0.1.0) is checked against the reviewed source. | open | SRV-5 |
+| release-1 | T | A published package differs from the reviewed source, or cannot be traced to it. | A release workflow (`release.yml`) with a reproducible pack, an exports smoke test, npm provenance and a signed SBOM attestation, which publishes every version from 0.1.0 on. Every published version (0.1.0 to 0.4.2) has been checked against this repository with `gh attestation verify` and its npm provenance (README.md, "Verify a release"). | covered | `pack.test.ts`: "requires every export target in the tarball" |
 | release-2 | E | A host imports a runtime function of a module that was meant to stay internal. | The root entry point keeps the modules' runtime functions out. | covered | `entry-points.test.ts`: "keeps the runtime functions of the modules out of the root" |
 
 ### SessionStore

@@ -17,6 +17,10 @@ heading, and uses it as the GitHub release's text, with a link back here
 
 ## [Unreleased]
 
+The reference server can now be tried outside this machine: in a container, behind a public name
+and TLS, and behind a reverse proxy. Each of these is opt-in, and nothing changes for someone who
+runs it locally.
+
 A host can now charge a card the business already holds, for a caller verified to level 2 or
 higher and only for the amount the caller heard and confirmed. It is off unless a host turns it
 on, and the package ships no real provider adapter for it, so nothing changes for anyone who does
@@ -24,10 +28,26 @@ not bring one.
 
 ### Added
 
+- **A bind address for the reference server.** `HOST` sets the address `npm run ui` and
+  `npm run serve` listen on, still `127.0.0.1` by default; `0.0.0.0` is what a container needs.
+  Anything but loopback prints a warning that the server is a demo, not hardened for production
+  (#195).
+- **Public origins for the demo UI.** `PUBLIC_ORIGINS` (or `publicOrigins` on
+  `createReferenceServer`) lists the exact `scheme://host[:port]` origins the page is served on.
+  A request with one of their Hosts is served, any other is still refused, and there is no
+  wildcard. A run is started or stepped only from the listed origin, so the page works behind TLS
+  without trusting a forwarded header (#196, #197).
+- **A trusted proxy for the rate limit.** `TRUST_PROXY_ADDRESSES` or `TRUST_PROXY_HOPS` (or
+  `trustProxy`) lets the rate limit and the request log take the visitor's address from
+  `X-Forwarded-For`, read only from the proxies named. Without it the header is never read, as
+  before (#198).
+- **A container image for the demo.** `examples/reference-server/Dockerfile` runs the demo UI on
+  fake adapters as a non-root user, with no install, no build step and no secret, and the reference
+  server's README has a "Hosting the reference server" section (#199).
 - **Charging a card on file, off by default.** `engine.chargeSavedCard(callId, request)` charges
   the subject's saved card through a new `savedCards` adapter, only while Paylink's new
-  `savedCardCharges` setting is `true` and the policy lists the new `payment.saved_card` scope,
-  which can never be set below level 2. It needs the same confirmed amount read-back as a payment
+  `savedCardCharges` setting is `true` and the policy lists the new `payment.saved_card` scope
+  (exported as `SAVED_CARD_SCOPE`), which can never be set below level 2. It needs the same confirmed amount read-back as a payment
   link, runs outside a flow, and never sees the card: the adapter gets the subject key, the amount
   and an idempotency key. A charge is sent once. An answer that is lost or cannot be read is
   recorded as `unknown`, never as charged, and no other charge or payment link is taken on that
@@ -38,8 +58,36 @@ not bring one.
 
 ### Changed
 
+- **The demo UI also answers the address a connection arrived on.** With its port, the IP address
+  the server was reached on counts as this machine's own name, as `127.0.0.1` does, so a container
+  platform's health check by address is answered. A rebound DNS name is still refused.
 - **The `chargeSavedCard` stub is gone from the pay exports.** It only ever threw
-  `NotImplementedError`; the working entry point is the engine's `chargeSavedCard`.
+  `NotImplementedError`; the working entry point is the engine's `chargeSavedCard`. A placeholder
+  is outside the 1.0 promise (ADR-39), so removing it is not a breaking change.
+
+## [1.0.0] - 2026-11-28
+
+district-assurance 1.0.0 is 0.4.2's engine with a stable API. Nothing was removed or renamed, so a
+host on 0.4.2 upgrades without changing anything. From this version on, versions follow Semantic
+Versioning: what the API covers, and what it leaves out, is in README.md under "What 1.0
+promises" (ADR-39). Nothing here is certified: no PCI DSS attestation, no SOC 2 report, no
+regulated identity proofing.
+
+### Changed
+
+- **A stable public API.** The exports of `district-assurance`, `district-assurance/testing`,
+  `district-assurance/stripe` and `district-assurance/carrier`, FlowConfig version 1 and its
+  schema, the signed formats (receipts, the ledger, checkpoints, exports and reports), ledger
+  event names, config problem codes and the simulator's exit codes change in a breaking way only
+  in a new major version. A new test pins every exported name, so removing one fails CI.
+  Placeholders that throw `NotImplementedError` and the Stripe API version the adapters send are
+  not covered, and a fix for a security flaw may still refuse what was accepted before.
+- **Status.** The README, SPEC.md, SECURITY-MODEL.md and the support page no longer call the
+  project pre-alpha, and the README says that Distronode runs it on real calls in District AI.
+  SECURITY.md supports 1.x; 0.x users upgrade to 1.x, which breaks nothing 0.4.2 offered.
+- **The roadmap's release item is closed.** Every version from 0.1.0 on was published by the
+  release workflow, and each one's npm provenance and SBOM attestation verify against this
+  repository.
 
 ## [0.4.2] - 2026-11-26
 
