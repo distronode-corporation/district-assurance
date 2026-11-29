@@ -2388,7 +2388,7 @@ Either refusal is a `TypeError` thrown before anything is sent. The engine's met
 Checkout's method types as Stripe answers them: `card` as `card`, `apple_pay` and `google_pay` as
 `card` (Checkout shows the wallets under it; Stripe refuses them as types), `link` as `link`, which
 Checkout takes only beside `card`, so a request offering Link alone is refused before anything is
-sent. On API version `2026-09-30.endive` (the default) the types go as
+sent. On API version `2026-10-28.endive` (the default) the types go as
 `allowed_payment_method_types`, since endive removed `payment_method_types` from the create; on
 `2025-03-31.basil`, kept in test mode only to replay the recorded runs, as `payment_method_types`.
 Stripe's `checkout.session.completed` for a connect payment comes to the Connect endpoint, names the
@@ -3531,7 +3531,7 @@ nothing here stores, logs or reads the environment.
 secret (`sk_`) or restricted (`rk_`) key of that mode followed by 8 to 255 letters and digits; a key
 of the other mode, a publishable key, a webhook secret, a short key, one with whitespace and anything
 that is not a string throw `StripeKeyRefused` with a fixed message that never quotes the value.
-`STRIPE_API_VERSION` is `2026-09-30.endive`; `STRIPE_BASIL_API_VERSION` (`2025-03-31.basil`) is
+`STRIPE_API_VERSION` is `2026-10-28.endive`; `STRIPE_BASIL_API_VERSION` (`2025-03-31.basil`) is
 accepted in test mode only (`checkedApiVersion`), and any other version is refused.
 
 **The client.** `StripeClientLike` is exactly the calls the adapters make: Checkout Sessions
