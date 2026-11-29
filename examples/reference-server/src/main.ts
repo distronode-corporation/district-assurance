@@ -6,8 +6,10 @@
 // Stripe test-mode account (for example `stripe listen --forward-to localhost:8787/webhooks/stripe/identity`).
 //
 // Environment:
-//   PORT                              default 8787, bound to 127.0.0.1 (0: any free port, named in
-//                                     the first line)
+//   PORT                              default 8787 (0: any free port, named in the first line)
+//   HOST                              the bind address, default 127.0.0.1 (hosting.ts)
+//   TRUST_PROXY_ADDRESSES, TRUST_PROXY_HOPS
+//                                     whose X-Forwarded-For the rate limit believes; off by default
 //   STRIPE_IDENTITY_KEY               a restricted test-mode key (rk_test_...) that can write Identity
 //                                     VerificationSessions; turns on Stripe Identity and the trial call
 //   STRIPE_IDENTITY_WEBHOOK_SECRET    the signing secret of your Identity webhook endpoint
@@ -33,6 +35,7 @@ import { systemClock, type Clock, type IdGenerator, type MessagePurpose, type Me
 import { TEST_KNOWLEDGE_KEY, createTestEngine, testSubject, type TestEngine, type TestEngineOptions } from "../../../src/testing/index.ts";
 
 import { createReferenceServer, logJsonLines, type JsonLinesLog, type RequestLog } from "./app.ts";
+import { hostingFromEnv, selfBase, type TrustProxy } from "./hosting.ts";
 import { StripeIdentityProvider, type StripeAdapterOptions } from "./stripe-adapters.ts";
 
 const TRIAL_ACCOUNT = "12345678";
@@ -71,6 +74,8 @@ export interface ServeOptions {
   ids?: IdGenerator;
   /** Where each answered request's log entry goes. Default one JSON line each on standard output. */
   log?: (entry: RequestLog) => void;
+  /** Whose `X-Forwarded-For` the rate limit believes (hosting.ts). Default: nobody's. */
+  trustProxy?: TrustProxy;
 }
 
 export interface Serve {
@@ -123,6 +128,7 @@ export function createServe(options: ServeOptions): Serve {
     clock,
     stripeSecrets: { identity: secret("STRIPE_IDENTITY_WEBHOOK_SECRET"), payments: secret("STRIPE_PAYMENTS_WEBHOOK_SECRET"), connect: secret("STRIPE_CONNECT_WEBHOOK_SECRET") },
     log: options.log ?? logJsonLines,
+    ...(options.trustProxy === undefined ? {} : { trustProxy: options.trustProxy }),
   });
   const startTrialCall = async () => {
     t.records.putSubject("ws_test", testSubject(TEST_KNOWLEDGE_KEY, { accountNumber: TRIAL_ACCOUNT, phoneOnFile: TRIAL_PHONE, knowledge: { dob: TRIAL_DOB } }));
@@ -154,10 +160,11 @@ export function isProgram(entry: string | undefined, moduleUrl: string): boolean
 
 if (isProgram(process.argv[1], import.meta.url)) {
   guardLogStream(process.stdout, logJsonLines);
-  const port = Number(process.env.PORT ?? 8787);
-  const { server, startTrialCall } = createServe({ env: process.env });
-  server.listen(port, "127.0.0.1", () => {
-    console.log(`reference server on http://127.0.0.1:${(server.address() as AddressInfo).port} (fake adapters${startTrialCall === null ? "" : " but Stripe Identity"})`);
+  const hosting = hostingFromEnv(process.env);
+  for (const warning of hosting.warnings) console.warn(warning);
+  const { server, startTrialCall } = createServe({ env: process.env, ...(hosting.trustProxy === undefined ? {} : { trustProxy: hosting.trustProxy }) });
+  server.listen(hosting.port, hosting.host, () => {
+    console.log(`reference server on ${selfBase(server.address() as AddressInfo)} (fake adapters${startTrialCall === null ? "" : " but Stripe Identity"})`);
     startTrialCall?.().then(
       ({ callId, sessionId }) => console.log(`trial call ${callId}: Stripe Identity check ${sessionId} created, waiting for its webhook`),
       (error: unknown) => console.error(`trial call failed: ${error instanceof Error ? error.message : "unknown error"}`),

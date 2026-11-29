@@ -46,3 +46,13 @@ updates:
         dependency-type: development
         update-types: [minor, patch]
         exclude-patterns: [typescript]
+
+  # The reference server's demo image (examples/reference-server/Dockerfile): its Node.js base
+  # image, pinned by digest.
+  - package-ecosystem: docker
+    directory: /examples/reference-server
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 2

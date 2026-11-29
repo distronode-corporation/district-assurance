@@ -46,6 +46,7 @@ import {
   type UploadResult,
 } from "../../../src/index.ts";
 import type { DemoRuns, RunAnswer } from "./demo-runs.ts";
+import { proxyTrust, publicOrigins, type TrustProxy } from "./hosting.ts";
 import { UI_HEADERS, loadStaticFiles, type StaticFile } from "./static.ts";
 
 export interface ReferenceServerOptions {
@@ -110,6 +111,20 @@ export interface ReferenceServerOptions {
   seenEvents?: { ttlMs?: number; max?: number };
   /** The demo's runs: serves the browser UI and the `/demo/*` routes. Off when absent. */
   ui?: DemoRuns;
+  /**
+   * With `ui`: the public origins the demo is served on behind a proxy or TLS front end, each
+   * exactly `scheme://host[:port]` (`https://demo.example.test`). A request whose Host is one of
+   * theirs is served as well as this machine's own names, and a run is started or stepped only
+   * from that origin. Any other Host is still refused; there is no wildcard. Empty or absent: this
+   * machine's names only.
+   */
+  publicOrigins?: readonly string[];
+  /**
+   * Whose `X-Forwarded-For` to believe, for the rate limit and the log's `address` (`TrustProxy`
+   * in hosting.ts). Absent, the default: the header is never read, and each caller is its socket's
+   * address.
+   */
+  trustProxy?: TrustProxy;
   /** The receipt links the host issued. Absent: `/r/:token` answers 404 for every token. */
   receiptLinks?: ReceiptLinks;
   /** Document uploads by single-use link: serves `/u/:token`. Off when absent. */
@@ -162,7 +177,10 @@ const BODY_LIMIT_NAMES = Object.keys(DEFAULT_BODY_LIMITS) as ReadonlyArray<keyof
 export interface RequestLog {
   /** From the server's clock, ISO 8601. */
   time: string;
-  /** The caller the rate limit counts: the socket's IPv4 address, or its IPv6 /64 (`rateLimitKey`). */
+  /**
+   * The caller the rate limit counts: an IPv4 address, or an IPv6 /64 (`rateLimitKey`), from the
+   * socket, or from `X-Forwarded-For` when `trustProxy` believes it.
+   */
   address: string;
   /** `unknown` when the request was refused before its headers were read. */
   method: string;
@@ -394,11 +412,17 @@ const MULTIPART_OVERHEAD_BYTES = 16 * 1024;
 /**
  * With the UI on, the server answers this machine's own names on its own port only, on every
  * route: a page on another name (DNS rebinding) or another port gets nothing, not the UI, not the
- * receipts, and not the webhooks that accept the demo's published secret.
+ * receipts, and not the webhooks that accept the demo's published secret. The IP address the
+ * connection arrived on counts as this machine's too (a container platform's health check sends
+ * it): a rebound name is sent as the name, never as the address it resolved to.
  */
-function isLocalHost(host: string, port: number): boolean {
+export function isLocalHost(host: string, socket: Pick<Socket, "localPort" | "localAddress">): boolean {
   const h = host.toLowerCase();
-  return h === `127.0.0.1:${port}` || h === `localhost:${port}` || h === `[::1]:${port}`;
+  const port = socket.localPort!;
+  const local = socket.localAddress ?? "";
+  const arrived = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(local)?.[1] ?? local.toLowerCase();
+  const literal = arrived === "" ? null : isIPv6(arrived) ? `[${arrived}]:${port}` : `${arrived}:${port}`;
+  return h === `127.0.0.1:${port}` || h === `localhost:${port}` || h === `[::1]:${port}` || h === literal;
 }
 
 /** Stripe retries an undelivered event for up to 3 days, re-signed each time; ids are kept a day longer. */
@@ -470,9 +494,9 @@ class HttpError extends Error {
 
 /**
  * A fixed window per remote address, on its own clock (the system clock unless the host gives
- * one). The address is the socket's: the server never reads `X-Forwarded-For`, which any client
- * can set, so behind a proxy every caller shares the proxy's address and the proxy has to do its
- * own limiting.
+ * one). The address is the socket's: by default the server never reads `X-Forwarded-For`, which
+ * any client can set, so behind a proxy every caller shares the proxy's address. With `trustProxy`,
+ * the header is believed from the proxies it names only (hosting.ts).
  */
 class RateLimit {
   readonly #requests: number;
@@ -547,6 +571,19 @@ export function createReferenceServer(options: ReferenceServerOptions): Server {
     rate.clock ?? systemClock,
   );
   const files = options.ui === undefined ? new Map<string, StaticFile>() : loadStaticFiles();
+  // By the Host a browser sends for each: the origin, as its Origin header writes it.
+  const origins = new Map<string, string[]>();
+  for (const origin of publicOrigins(options.publicOrigins ?? [])) {
+    const { host } = new URL(origin);
+    origins.set(host, [...(origins.get(host) ?? []), origin]);
+  }
+  const trust = options.trustProxy === undefined ? null : proxyTrust(options.trustProxy);
+  /** The caller the rate limit counts and the log names: the socket's address, unless a trusted proxy says otherwise. */
+  const addressOf = (req: IncomingMessage): string => {
+    const socket = req.socket.remoteAddress ?? "unknown";
+    const forwarded = req.headers["x-forwarded-for"];
+    return rateLimitKey(trust === null ? socket : trust.caller(socket, Array.isArray(forwarded) ? forwarded.join(", ") : forwarded));
+  };
   const security = options.securityTxt;
   const sink = options.warn ?? console.warn;
   // A sink that throws, or answers a promise that rejects, loses its warning, never the request.
@@ -748,8 +785,11 @@ export function createReferenceServer(options: ReferenceServerOptions): Server {
       // A page on another origin can send a simple POST without asking; it cannot send JSON
       // without a preflight this server never answers, nor forge its Origin.
       if (!(req.headers["content-type"] ?? "").startsWith("application/json")) throw new HttpError(415, "json_required");
+      // The page's own origin: plain http on this machine's names, or the configured public origin
+      // whose Host this is (so behind TLS it is https, without believing any forwarded header).
       const origin = req.headers.origin;
-      if (origin !== undefined && origin !== `http://${host}`) throw new HttpError(403, "cross_origin");
+      const own = isLocalHost(host, req.socket) ? [`http://${host}`] : [];
+      if (origin !== undefined && !own.includes(origin) && !(origins.get(host.toLowerCase()) ?? []).includes(origin)) throw new HttpError(403, "cross_origin");
       const body = await readBody(req, limits.demo);
       if (runId !== undefined) return answer(await runs.step(runId));
       let flow: unknown;
@@ -860,7 +900,8 @@ export function createReferenceServer(options: ReferenceServerOptions): Server {
   async function route(req: IncomingMessage, seen: Seen): Promise<Answer> {
     // First, so a flood is refused before any other work.
     rateLimit.take(addressOf(req));
-    if (options.ui !== undefined && !isLocalHost(req.headers.host ?? "", req.socket.localPort!)) throw new HttpError(403, "host_not_allowed");
+    const host = req.headers.host ?? "";
+    if (options.ui !== undefined && !isLocalHost(host, req.socket) && !origins.has(host.toLowerCase())) throw new HttpError(403, "host_not_allowed");
     // Prefixed, so a path that starts with `//` stays a path instead of naming a host.
     const url = parseUrl(req.url!);
     const path = url.pathname;
@@ -1076,10 +1117,6 @@ const CLIENT_ERRORS: Readonly<Record<string, readonly [number, string]>> = {
   HPE_HEADER_OVERFLOW: [431, "headers_too_large"],
   HPE_CHUNK_EXTENSIONS_OVERFLOW: [413, "body_too_large"],
 };
-
-function addressOf(req: IncomingMessage): string {
-  return rateLimitKey(req.socket.remoteAddress ?? "unknown");
-}
 
 /**
  * The caller the rate limit counts, and logs, for a socket address. An IPv6 address counts by its

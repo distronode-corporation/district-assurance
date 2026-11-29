@@ -2,32 +2,68 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// `npm run ui`: the reference server with the demo's browser UI, on 127.0.0.1 only. Pick a flow,
-// run the scripted call one step at a time, and watch the session state, the ledger entries and
-// the signed receipt, which the page checks itself against /.well-known/receipt-keys.json.
+// `npm run ui`: the reference server with the demo's browser UI, on 127.0.0.1 by default. Pick a
+// flow, run the scripted call one step at a time, and watch the session state, the ledger entries
+// and the signed receipt, which the page checks itself against /.well-known/receipt-keys.json.
 //
-// Environment:
-//   PORT    default 8787, bound to 127.0.0.1
+// Environment (hosting.ts, `hostingFromEnv`; README.md, "Hosting the reference server"):
+//   PORT                    default 8787 (0: any free port, named in the first line)
+//   HOST                    the bind address, default 127.0.0.1; 0.0.0.0 in a container
+//   PUBLIC_ORIGINS          the public origins the page is served on, such as https://demo.example.test
+//   TRUST_PROXY_ADDRESSES   the proxies whose X-Forwarded-For the rate limit believes, or
+//   TRUST_PROXY_HOPS        how many proxies stand in front of the server
 //
 // Fake adapters and made-up records only (script.ts). The Stripe webhook routes accept only the
 // demo's published signing secret here, so this is not the server to point `stripe listen` at;
 // `npm run serve` is.
+import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
 import { createReferenceServer } from "./app.ts";
 import { DemoRuns } from "./demo-runs.ts";
-import { DEMO_CONNECT_SECRET, DEMO_SECRET, createDemoWorld } from "./script.ts";
+import { hostingFromEnv, selfBase, type Hosting } from "./hosting.ts";
+import { isProgram } from "./main.ts";
+import { DEMO_CONNECT_SECRET, DEMO_SECRET, createDemoWorld, type DemoWorld } from "./script.ts";
 
-const port = Number(process.env.PORT ?? 8787);
-const world = createDemoWorld();
-const server = createReferenceServer({
-  engine: world.engine,
-  clock: world.t.clock,
-  stripeSecrets: { identity: [DEMO_SECRET], payments: [DEMO_SECRET], connect: [DEMO_CONNECT_SECRET] },
-  ui: new DemoRuns(world),
-  receiptLinks: world.receiptLinks,
-});
-server.listen(port, "127.0.0.1", () => {
-  world.base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  console.log(`District Assurance demo UI on ${world.base}/ (fake adapters)`);
-});
+export interface Ui {
+  server: Server;
+  world: DemoWorld;
+  hosting: Hosting;
+  /** Listens where `hosting` says, and sets the world's base URL to how this process reaches it. */
+  listen(): Promise<string>;
+}
+
+/** The demo UI's server, from the environment; a hosting setting that is wrong throws here. */
+export function createUi(env: Readonly<Record<string, string | undefined>>): Ui {
+  const hosting = hostingFromEnv(env);
+  const world = createDemoWorld();
+  const server = createReferenceServer({
+    engine: world.engine,
+    clock: world.t.clock,
+    stripeSecrets: { identity: [DEMO_SECRET], payments: [DEMO_SECRET], connect: [DEMO_CONNECT_SECRET] },
+    ui: new DemoRuns(world),
+    receiptLinks: world.receiptLinks,
+    publicOrigins: hosting.publicOrigins,
+    ...(hosting.trustProxy === undefined ? {} : { trustProxy: hosting.trustProxy }),
+  });
+  const listen = () =>
+    new Promise<string>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(hosting.port, hosting.host, () => {
+        server.off("error", reject);
+        // The scripted steps post their webhooks to this server: it reaches itself on loopback.
+        world.base = selfBase(server.address() as AddressInfo);
+        resolve(world.base);
+      });
+    });
+  return { server, world, hosting, listen };
+}
+
+if (isProgram(process.argv[1], import.meta.url)) {
+  const ui = createUi(process.env);
+  for (const warning of ui.hosting.warnings) console.warn(warning);
+  void ui.listen().then((base) => {
+    const extra = ui.hosting.publicOrigins.length === 0 ? "" : `; also served on ${ui.hosting.publicOrigins.join(", ")}`;
+    console.log(`District Assurance demo UI on ${base}/ (fake adapters${extra})`);
+  });
+}
