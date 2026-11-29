@@ -56,11 +56,12 @@ export function isLoopback(address: string): boolean {
 }
 
 /**
- * The base URL this process reaches its own server on, from the address it bound. Every interface
- * (`0.0.0.0`, `::`) is reached on 127.0.0.1, which a dual-stack `::` socket takes too.
+ * The base URL this process (and the image's health check) reaches its own server on, from the
+ * address it bound. Every interface (`0.0.0.0`, `::`) is reached on 127.0.0.1, which a dual-stack
+ * `::` socket takes too; an IPv4-mapped address as its IPv4 address, the Host the server accepts.
  */
-export function selfBase(address: AddressInfo): string {
-  const host = address.address === "0.0.0.0" || address.address === "::" ? "127.0.0.1" : address.address;
+export function selfBase(address: Pick<AddressInfo, "address" | "port">): string {
+  const host = address.address === "0.0.0.0" || address.address === "::" ? "127.0.0.1" : unmapped(address.address);
   return `http://${isIPv4(host) ? host : `[${host}]`}:${address.port}`;
 }
 

@@ -153,13 +153,17 @@ package does not hold `examples/`):
 ```sh
 docker build -f examples/reference-server/Dockerfile -t district-assurance-demo .
 docker run --rm -p 8787:8787 district-assurance-demo        # then open http://127.0.0.1:8787/
-docker run --rm -p 8787:8787 -e PUBLIC_ORIGINS=https://demo.example.test -e TRUST_PROXY_HOPS=1 district-assurance-demo
+docker run --rm -p 8787:8787 -e PUBLIC_ORIGINS=https://demo.example.test district-assurance-demo
 ```
+
+Add `TRUST_PROXY_ADDRESSES` (or, only where the proxy is the one way in, `TRUST_PROXY_HOPS`) when
+the container sits behind a proxy; a port published straight to the network, as above, takes
+neither, since any client could then pick its own rate-limit window.
 
 It runs `npm run ui` (fake adapters, made-up records) as the non-root `node` user with
 `HOST=0.0.0.0`, from Node.js plus the sources the server imports: no install, no build step and no
 secret. The health route is `GET /healthz`, which answers on `127.0.0.1`, the container's own
-address and each public origin. Publish the container's port on the same number (`-p 8787:8787`),
+address and each public origin; the image's health check asks the address the server bound. Publish the container's port on the same number (`-p 8787:8787`),
 or list the other one as an origin (`PUBLIC_ORIGINS=http://127.0.0.1:9000`), since the Host check
 compares the port too. The stores are in memory, so a restart forgets every run and receipt; the
 SQLite stores (below) need a writable, owner-only directory on a POSIX file system with hard links,

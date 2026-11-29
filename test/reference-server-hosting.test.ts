@@ -70,11 +70,13 @@ describe("hosting settings (#195)", () => {
   });
 
   it("reaches itself on loopback when bound to every interface, else on the address it bound", () => {
-    assert.equal(selfBase({ address: "0.0.0.0", family: "IPv4", port: 8787 }), "http://127.0.0.1:8787");
-    assert.equal(selfBase({ address: "::", family: "IPv6", port: 8787 }), "http://127.0.0.1:8787");
-    assert.equal(selfBase({ address: "127.0.0.1", family: "IPv4", port: 1 }), "http://127.0.0.1:1");
-    assert.equal(selfBase({ address: "::1", family: "IPv6", port: 2 }), "http://[::1]:2");
-    assert.equal(selfBase({ address: "10.1.2.3", family: "IPv4", port: 3 }), "http://10.1.2.3:3");
+    assert.equal(selfBase({ address: "0.0.0.0", port: 8787 }), "http://127.0.0.1:8787");
+    assert.equal(selfBase({ address: "::", port: 8787 }), "http://127.0.0.1:8787");
+    assert.equal(selfBase({ address: "127.0.0.1", port: 1 }), "http://127.0.0.1:1");
+    assert.equal(selfBase({ address: "::1", port: 2 }), "http://[::1]:2");
+    assert.equal(selfBase({ address: "10.1.2.3", port: 3 }), "http://10.1.2.3:3");
+    assert.equal(selfBase({ address: "::ffff:127.0.0.1", port: 4 }), "http://127.0.0.1:4", "the Host isLocalHost takes for a mapped address");
+    assert.equal(selfBase({ address: "2001:db8::5", port: 5 }), "http://[2001:db8::5]:5");
   });
 
   it("reads the defaults from an empty environment, with nothing to warn about", () => {
@@ -366,8 +368,9 @@ function clean(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 describe("the container image (#199)", () => {
-  const dockerfile = readFileSync(resolve(ROOT, "examples/reference-server/Dockerfile"), "utf8");
-  const ignore = readFileSync(resolve(ROOT, "examples/reference-server/Dockerfile.dockerignore"), "utf8");
+  // A Windows checkout may have CRLF line endings.
+  const dockerfile = readFileSync(resolve(ROOT, "examples/reference-server/Dockerfile"), "utf8").replaceAll("\r\n", "\n");
+  const ignore = readFileSync(resolve(ROOT, "examples/reference-server/Dockerfile.dockerignore"), "utf8").replaceAll("\r\n", "\n");
   const instructions = dockerfile
     .replace(/\\\n\s*/g, " ")
     .split("\n")
@@ -389,7 +392,8 @@ describe("the container image (#199)", () => {
     assert.equal(instructions.at(-1), 'CMD ["node", "examples/reference-server/src/ui.ts"]');
     assert.ok(instructions.includes("ENV NODE_ENV=production HOST=0.0.0.0 PORT=8787"));
     assert.doesNotMatch(instructions.join("\n"), /STRIPE|SECRET|TOKEN|KEY|PASSWORD|^ARG /im);
-    assert.match(instructions.find((line) => line.startsWith("HEALTHCHECK "))!, /127\.0\.0\.1:\$\{process\.env\.PORT\}\/healthz/);
+    // It asks the address the server bound, so any accepted HOST is healthy.
+    assert.match(instructions.find((line) => line.startsWith("HEALTHCHECK "))!, /import\('\.\/examples\/reference-server\/src\/hosting\.ts'\).*selfBase\(\{ address: bindHost\(process\.env\.HOST\), port: Number\(process\.env\.PORT\) \}\).*\/healthz/);
   });
 
   it("copies every file the entry points import, and the build context lets each one in", () => {
@@ -398,7 +402,7 @@ describe("the container image (#199)", () => {
       if (needed.has(file)) return;
       needed.add(file);
       const source = readFileSync(resolve(ROOT, file), "utf8");
-      for (const [, spec] of source.matchAll(/^(?:import|export)\b[^;]*?\bfrom\s+"(\.{1,2}\/[^"]+)"/gms)) visit(relative(ROOT, resolve(ROOT, dirname(file), spec!)));
+      for (const [, spec] of source.matchAll(/^(?:import|export)\b[^;]*?\bfrom\s+"(\.{1,2}\/[^"]+)"/gms)) visit(relative(ROOT, resolve(ROOT, dirname(file), spec!)).split("\\").join("/"));
     };
     visit("examples/reference-server/src/ui.ts");
     visit("examples/reference-server/src/main.ts");
@@ -406,8 +410,7 @@ describe("the container image (#199)", () => {
     // The page's files, which static.ts reads at start-up.
     needed.add("examples/reference-server/public/index.html");
     needed.add("package.json");
-    for (const file of needed) {
-      const path = file.split("\\").join("/");
+    for (const path of needed) {
       assert.ok(copied.some((source) => path === source || path.startsWith(source)), `${path} is not copied into the image`);
     }
     const allowed = ignore.split("\n").filter((line) => line.startsWith("!")).map((line) => line.slice(1));
