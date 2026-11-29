@@ -19,7 +19,12 @@ heading, and uses it as the GitHub release's text, with a link back here
 
 The reference server can now be tried outside this machine: in a container, behind a public name
 and TLS, and behind a reverse proxy. Each of these is opt-in, and nothing changes for someone who
-runs it locally. The engine and the published package are unchanged.
+runs it locally.
+
+A host can now charge a card the business already holds, for a caller verified to level 2 or
+higher and only for the amount the caller heard and confirmed. It is off unless a host turns it
+on, and the package ships no real provider adapter for it, so nothing changes for anyone who does
+not bring one.
 
 ### Added
 
@@ -42,6 +47,17 @@ runs it locally. The engine and the published package are unchanged.
 - **A request log for the demo UI.** `npm run ui` now writes the same JSON line per answered
   request as `npm run serve`, so a host has an access log from the app. Its `time` is the wall
   clock's, not the demo's fixed clock (#208).
+- **Charging a card on file, off by default.** `engine.chargeSavedCard(callId, request)` charges
+  the subject's saved card through a new `savedCards` adapter, only while Paylink's new
+  `savedCardCharges` setting is `true` and the policy lists the new `payment.saved_card` scope
+  (exported as `SAVED_CARD_SCOPE`), which can never be set below level 2. It needs the same confirmed amount read-back as a payment
+  link, runs outside a flow, and never sees the card: the adapter gets the subject key, the amount
+  and an idempotency key. A charge is sent once. An answer that is lost or cannot be read is
+  recorded as `unknown`, never as charged, and no other charge or payment link is taken on that
+  call after it; a charge that could not be sent within 60 seconds is never sent. The receipt
+  lists each charge with `method: "saved_card"`, and the ledger has five new `payment.card_*`
+  entries. `FakeSavedCards` in `district-assurance/testing` stands in for a
+  real adapter in tests.
 
 ### Changed
 
@@ -53,6 +69,9 @@ runs it locally. The engine and the published package are unchanged.
   made at each start under the same key id, so a restart invalidates earlier receipts (#202).
 - **`npm run demo:e2e` is local-only, and the docs say why.** It needs a Stripe test secret key,
   which never goes on a public host, so it has no hosted or container path (#209).
+- **The `chargeSavedCard` stub is gone from the pay exports.** It only ever threw
+  `NotImplementedError`; the working entry point is the engine's `chargeSavedCard`. A placeholder
+  is outside the 1.0 promise (ADR-39), so removing it is not a breaking change.
 
 ## [1.0.0] - 2026-11-28
 
