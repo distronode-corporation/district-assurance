@@ -188,9 +188,9 @@ Before you put it anywhere public:
   never bake a key into an image: pass it at run time.
 - Every visitor shares the same newest 20 runs, and a run's id is its only key.
 - `npm run demo:e2e` is local-only, and there is no container or hosted way to run it, by design: it
-  needs a Stripe test secret key, and a test key never goes on a public host, where every visitor
-  would be spending it. It always binds `127.0.0.1` (`HOST` and `PUBLIC_ORIGINS` do not apply), and
-  the image runs `npm run ui`, which needs no key (#209).
+  needs a Stripe test secret key (`sk_test_`), and that key never goes on a public host, where
+  every visitor would be spending it. It always binds `127.0.0.1` (`HOST` and `PUBLIC_ORIGINS` do
+  not apply), and the image runs `npm run ui`, which needs no key (#209).
 
 ## Persistent stores (SQLite)
 
