@@ -393,7 +393,7 @@ describe("the container image (#199)", () => {
     assert.ok(instructions.includes("ENV NODE_ENV=production HOST=0.0.0.0 PORT=8787"));
     assert.doesNotMatch(instructions.join("\n"), /STRIPE|SECRET|TOKEN|KEY|PASSWORD|^ARG /im);
     // It asks the address the server bound, so any accepted HOST is healthy.
-    assert.match(instructions.find((line) => line.startsWith("HEALTHCHECK "))!, /import\('\.\/examples\/reference-server\/src\/hosting\.ts'\).*selfBase\(\{ address: bindHost\(process\.env\.HOST\), port: Number\(process\.env\.PORT\) \}\).*\/healthz/);
+    assert.match(instructions.find((line) => line.startsWith("HEALTHCHECK "))!, /import\('\.\/examples\/reference-server\/src\/hosting\.ts'\).*selfBase\(\{ address: hostingFromEnv\(process\.env\)\.host, port: hostingFromEnv\(process\.env\)\.port \}\).*\/healthz/);
   });
 
   it("copies every file the entry points import, and the build context lets each one in", () => {

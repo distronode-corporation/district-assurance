@@ -28,8 +28,9 @@ COPY examples/reference-server/public/ examples/reference-server/public/
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=8787
 USER node
 EXPOSE 8787
-# The health check asks the address the server bound (hosting.ts, `selfBase`), so it answers for
-# any HOST the server accepts: every interface on 127.0.0.1, one address on that address.
+# The health check reads HOST and PORT as the server does (hosting.ts, `hostingFromEnv`) and asks
+# the address it bound (`selfBase`), so it answers for any setting the server accepts: every
+# interface on 127.0.0.1, one address on that address, an empty PORT as 8787.
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s \
-  CMD ["node", "-e", "import('./examples/reference-server/src/hosting.ts').then(({ bindHost, selfBase }) => fetch(`${selfBase({ address: bindHost(process.env.HOST), port: Number(process.env.PORT) })}/healthz`)).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+  CMD ["node", "-e", "import('./examples/reference-server/src/hosting.ts').then(({ hostingFromEnv, selfBase }) => fetch(`${selfBase({ address: hostingFromEnv(process.env).host, port: hostingFromEnv(process.env).port })}/healthz`)).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
 CMD ["node", "examples/reference-server/src/ui.ts"]
