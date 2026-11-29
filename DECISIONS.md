@@ -739,7 +739,8 @@ caller to pay on another call. Refusing every later payment on the call follows:
 link would be a second payment if the first went through.
 **Why outside a flow, for now.** A flow step would need its own completion rule beside the link's,
 and a branch for a decline (pay by link instead), which flows cannot express (ADR-14). A host that
-wants it in a flow's place calls it between steps.
+wants a charge calls it on a call that runs no flow: while a flow runs, or after it has ended,
+`chargeSavedCard` is refused.
 **Revisit** when a real provider adapter exists and a host needs charges inside a flow, or needs to
 resume an unknown charge on the call: both want the adapter's idempotency proven against the
 provider first.
