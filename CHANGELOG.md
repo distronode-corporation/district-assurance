@@ -51,6 +51,8 @@ runs it locally. The engine and the published package are unchanged.
 - **Hosting notes.** The reference server's README says to run it as one instance, since runs,
   receipt links and the rate limit live in process memory, and that its receipt signing key is
   made at each start under the same key id, so a restart invalidates earlier receipts (#202).
+- **`npm run demo:e2e` is local-only, and the docs say why.** It needs a Stripe test secret key,
+  which never goes on a public host, so it has no hosted or container path (#209).
 
 ## [1.0.0] - 2026-11-28
 

@@ -93,7 +93,9 @@ receipt, which the page verifies itself against the public key set
 `npm run demo:e2e` is the browser demo with one real piece: a Stripe Checkout Session in test
 mode. Everything else stays on your machine and is made up (the caller, the carrier, the texts, the
 ledger, and an example door relay on another loopback port). It takes a payment in Stripe's test
-mode only and touches no production system.
+mode only and touches no production system. It runs only from a local checkout, on `127.0.0.1`:
+it needs a Stripe test secret key, and a test key never goes on a public host, so there is no
+hosted or container way to run it.
 
 1. Set `STRIPE_TEST_SECRET_KEY` to a secret key from your own Stripe account in test mode (it
    starts with `sk_test_`). The demo refuses any other key, live and restricted keys included,
