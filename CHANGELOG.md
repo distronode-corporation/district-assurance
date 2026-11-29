@@ -19,7 +19,12 @@ heading, and uses it as the GitHub release's text, with a link back here
 
 The reference server can now be tried outside this machine: in a container, behind a public name
 and TLS, and behind a reverse proxy. Each of these is opt-in, and nothing changes for someone who
-runs it locally. The engine and the published package are unchanged.
+runs it locally.
+
+A host can now charge a card the business already holds, for a caller verified to level 2 or
+higher and only for the amount the caller heard and confirmed. It is off unless a host turns it
+on, and the package ships no real provider adapter for it, so nothing changes for anyone who does
+not bring one.
 
 ### Added
 
@@ -39,12 +44,26 @@ runs it locally. The engine and the published package are unchanged.
 - **A container image for the demo.** `examples/reference-server/Dockerfile` runs the demo UI on
   fake adapters as a non-root user, with no install, no build step and no secret, and the reference
   server's README has a "Hosting the reference server" section (#199).
+- **Charging a card on file, off by default.** `engine.chargeSavedCard(callId, request)` charges
+  the subject's saved card through a new `savedCards` adapter, only while Paylink's new
+  `savedCardCharges` setting is `true` and the policy lists the new `payment.saved_card` scope
+  (exported as `SAVED_CARD_SCOPE`), which can never be set below level 2. It needs the same confirmed amount read-back as a payment
+  link, runs outside a flow, and never sees the card: the adapter gets the subject key, the amount
+  and an idempotency key. A charge is sent once. An answer that is lost or cannot be read is
+  recorded as `unknown`, never as charged, and no other charge or payment link is taken on that
+  call after it; a charge that could not be sent within 60 seconds is never sent. The receipt
+  lists each charge with `method: "saved_card"`, and the ledger has five new `payment.card_*`
+  entries. `FakeSavedCards` in `district-assurance/testing` stands in for a
+  real adapter in tests.
 
 ### Changed
 
 - **The demo UI also answers the address a connection arrived on.** With its port, the IP address
   the server was reached on counts as this machine's own name, as `127.0.0.1` does, so a container
   platform's health check by address is answered. A rebound DNS name is still refused.
+- **The `chargeSavedCard` stub is gone from the pay exports.** It only ever threw
+  `NotImplementedError`; the working entry point is the engine's `chargeSavedCard`. A placeholder
+  is outside the 1.0 promise (ADR-39), so removing it is not a breaking change.
 
 ## [1.0.0] - 2026-11-28
 
