@@ -13,16 +13,19 @@
 //   TRUST_PROXY_ADDRESSES   the proxies whose X-Forwarded-For the rate limit believes, or
 //   TRUST_PROXY_HOPS        how many proxies stand in front of the server
 //
+// Each answered request is logged as one JSON line on standard output, as `npm run serve` logs
+// them (`RequestLog` in app.ts), with the wall-clock time: the demo's own clock is a fixed one.
+//
 // Fake adapters and made-up records only (script.ts). The Stripe webhook routes accept only the
 // demo's published signing secret here, so this is not the server to point `stripe listen` at;
 // `npm run serve` is.
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
-import { createReferenceServer } from "./app.ts";
+import { createReferenceServer, logJsonLines, type RequestLog } from "./app.ts";
 import { DemoRuns } from "./demo-runs.ts";
 import { hostingFromEnv, selfBase, type Hosting } from "./hosting.ts";
-import { isProgram } from "./main.ts";
+import { guardLogStream, isProgram } from "./main.ts";
 import { DEMO_CONNECT_SECRET, DEMO_SECRET, createDemoWorld, type DemoWorld } from "./script.ts";
 
 export interface Ui {
@@ -33,8 +36,21 @@ export interface Ui {
   listen(): Promise<string>;
 }
 
+export interface UiOptions {
+  /** Where each answered request's log entry goes. Absent means no logs; `npm run ui` passes `uiLog`. */
+  log?: (entry: RequestLog) => void;
+}
+
+/**
+ * The `log` of `npm run ui`: `npm run serve`'s JSON lines on standard output, with `time` taken
+ * from the wall clock, since the demo world's clock is fixed and would stamp every line the same.
+ */
+export function uiLog(entry: RequestLog): void {
+  logJsonLines({ ...entry, time: new Date().toISOString() });
+}
+
 /** The demo UI's server, from the environment; a hosting setting that is wrong throws here. */
-export function createUi(env: Readonly<Record<string, string | undefined>>): Ui {
+export function createUi(env: Readonly<Record<string, string | undefined>>, options: UiOptions = {}): Ui {
   const hosting = hostingFromEnv(env);
   const world = createDemoWorld();
   const server = createReferenceServer({
@@ -45,6 +61,7 @@ export function createUi(env: Readonly<Record<string, string | undefined>>): Ui 
     receiptLinks: world.receiptLinks,
     publicOrigins: hosting.publicOrigins,
     ...(hosting.trustProxy === undefined ? {} : { trustProxy: hosting.trustProxy }),
+    ...(options.log === undefined ? {} : { log: options.log }),
   });
   const listen = () =>
     new Promise<string>((resolve, reject) => {
@@ -60,7 +77,8 @@ export function createUi(env: Readonly<Record<string, string | undefined>>): Ui 
 }
 
 if (isProgram(process.argv[1], import.meta.url)) {
-  const ui = createUi(process.env);
+  guardLogStream(process.stdout, logJsonLines);
+  const ui = createUi(process.env, { log: uiLog });
   for (const warning of ui.hosting.warnings) console.warn(warning);
   void ui.listen().then((base) => {
     const extra = ui.hosting.publicOrigins.length === 0 ? "" : `; also served on ${ui.hosting.publicOrigins.join(", ")}`;

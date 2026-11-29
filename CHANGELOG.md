@@ -44,6 +44,9 @@ not bring one.
 - **A container image for the demo.** `examples/reference-server/Dockerfile` runs the demo UI on
   fake adapters as a non-root user, with no install, no build step and no secret, and the reference
   server's README has a "Hosting the reference server" section (#199).
+- **A request log for the demo UI.** `npm run ui` now writes the same JSON line per answered
+  request as `npm run serve`, so a host has an access log from the app. Its `time` is the wall
+  clock's, not the demo's fixed clock (#208).
 - **Charging a card on file, off by default.** `engine.chargeSavedCard(callId, request)` charges
   the subject's saved card through a new `savedCards` adapter, only while Paylink's new
   `savedCardCharges` setting is `true` and the policy lists the new `payment.saved_card` scope
@@ -61,6 +64,11 @@ not bring one.
 - **The demo UI also answers the address a connection arrived on.** With its port, the IP address
   the server was reached on counts as this machine's own name, as `127.0.0.1` does, so a container
   platform's health check by address is answered. A rebound DNS name is still refused.
+- **Hosting notes.** The reference server's README says to run it as one instance, since runs,
+  receipt links and the rate limit live in process memory, and that its receipt signing key is
+  made at each start under the same key id, so a restart invalidates earlier receipts (#202).
+- **`npm run demo:e2e` is local-only, and the docs say why.** It needs a Stripe test secret key,
+  which never goes on a public host, so it has no hosted or container path (#209).
 - **The `chargeSavedCard` stub is gone from the pay exports.** It only ever threw
   `NotImplementedError`; the working entry point is the engine's `chargeSavedCard`. A placeholder
   is outside the 1.0 promise (ADR-39), so removing it is not a breaking change.

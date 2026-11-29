@@ -165,8 +165,16 @@ It runs `npm run ui` (fake adapters, made-up records) as the non-root `node` use
 secret. The health route is `GET /healthz`, which answers on `127.0.0.1`, the container's own
 address and each public origin; the image's health check asks the address the server bound. Publish the container's port on the same number (`-p 8787:8787`),
 or list the other one as an origin (`PUBLIC_ORIGINS=http://127.0.0.1:9000`), since the Host check
-compares the port too. The stores are in memory, so a restart forgets every run and receipt; the
-SQLite stores (below) need a writable, owner-only directory on a POSIX file system with hard links,
+compares the port too.
+
+Run it as one instance (scaling to zero is fine). Runs, receipt links and the rate-limit window are
+in process memory, so a restart forgets every run and receipt link, and nothing is shared between
+instances: a run started on one and stepped on another gets `404`, and each keeps its own rate
+limit. The receipt signing key is also made at start, under the same key id each time, so after a
+restart `/.well-known/receipt-keys.json` publishes a new key and a receipt signed before it no
+longer checks against it. Both servers log each answered request as one JSON line on standard
+output (`RequestLog` in `src/app.ts`: time, address, method, route, status, error code, ms), which
+is the access log a platform collects. The SQLite stores (below) need a writable, owner-only directory on a POSIX file system with hard links,
 which a read-only or ephemeral container file system is not, so give them a volume if you use them.
 
 Before you put it anywhere public:
@@ -179,6 +187,10 @@ Before you put it anywhere public:
 - Give `npm run serve` test-mode Stripe keys only (it refuses anything but `rk_test_...`), and
   never bake a key into an image: pass it at run time.
 - Every visitor shares the same newest 20 runs, and a run's id is its only key.
+- `npm run demo:e2e` is local-only, and there is no container or hosted way to run it, by design: it
+  needs a Stripe test secret key (`sk_test_`), and that key never goes on a public host, where
+  every visitor would be spending it. It always binds `127.0.0.1` (`HOST` and `PUBLIC_ORIGINS` do
+  not apply), and the image runs `npm run ui`, which needs no key (#209).
 
 ## Persistent stores (SQLite)
 

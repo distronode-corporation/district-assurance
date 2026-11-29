@@ -329,23 +329,38 @@ describe("npm run ui and npm run serve, hosted (#195)", () => {
     ["ui.ts", /^District Assurance demo UI on http:\/\/127\.0\.0\.1:(\d+)\/ \(fake adapters; also served on https:\/\/demo\.example\.test\)$/],
     ["main.ts", /^reference server on http:\/\/127\.0\.0\.1:(\d+) \(fake adapters\)$/],
   ] as const) {
-    it(`${script} with HOST=0.0.0.0 listens on every interface and says it is a demo`, { timeout: 30_000 }, async (ctx) => {
+    it(`${script} with HOST=0.0.0.0 listens on every interface, says it is a demo, and logs each request (#208)`, { timeout: 30_000 }, async (ctx) => {
       const env = { ...clean(process.env), HOST: "0.0.0.0", PORT: "0", PUBLIC_ORIGINS: PUBLIC };
       const child = spawn(process.execPath, [resolve(ROOT, "examples/reference-server/src", script)], { env, stdio: ["ignore", "pipe", "pipe"] });
       ctx.after(() => child.kill());
       let stderr = "";
       child.stderr.on("data", (c: Buffer) => (stderr += c.toString("utf8")));
-      const line = await new Promise<string>((done, reject) => {
-        let out = "";
-        child.stdout.on("data", (c: Buffer) => {
-          out += c.toString("utf8");
-          if (out.includes("\n")) done(out.slice(0, out.indexOf("\n")));
-        });
-        child.once("exit", () => reject(new Error(`exited early: ${stderr}`)));
+      let out = "";
+      const waiters: Array<() => void> = [];
+      child.stdout.on("data", (c: Buffer) => {
+        out += c.toString("utf8");
+        for (const wake of waiters.splice(0)) wake();
       });
+      /** The `n`th line of standard output (0 is the first), once it is complete. */
+      const lineAt = (n: number) =>
+        new Promise<string>((done, reject) => {
+          const check = () => {
+            const lines = out.split("\n");
+            if (lines.length > n + 1) return done(lines[n]!);
+            waiters.push(check);
+          };
+          child.once("exit", () => reject(new Error(`exited early: ${stderr}`)));
+          check();
+        });
+      const line = await lineAt(0);
       const port = Number(banner.exec(line)?.[1]);
       assert.ok(port > 0, line);
+      const before = Date.now();
       assert.equal((await raw(port, "/healthz", { host: `127.0.0.1:${port}` })).status, 200);
+      const entry = JSON.parse(await lineAt(1)) as RequestLog;
+      assert.deepEqual({ method: entry.method, route: entry.route, status: entry.status, address: entry.address }, { method: "GET", route: "/healthz", status: 200, address: "127.0.0.1" });
+      // The wall clock's time, for the demo UI too, whose world runs on a fixed clock.
+      assert.ok(Math.abs(Date.parse(entry.time) - before) < 60_000, entry.time);
       assert.match(stderr, /HOST=0\.0\.0\.0: listening beyond this machine\. The reference server is a demo, not hardened for production/);
     });
   }
