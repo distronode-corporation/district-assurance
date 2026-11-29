@@ -308,7 +308,9 @@ the rate limits and the country policy (SPEC sections 31 and 32).
 | `GET /healthz` | liveness |
 
 `npm run ui` adds the demo page and its `/demo/*` routes. `npm run serve` starts the server alone
-on `127.0.0.1:8787`. With `STRIPE_IDENTITY_WEBHOOK_SECRET`, `STRIPE_PAYMENTS_WEBHOOK_SECRET` and
+on `127.0.0.1:8787`. Both bind loopback only unless told otherwise; how to run them in a container
+or behind a proxy, and what to check first, is in `examples/reference-server/README.md`, "Hosting
+the reference server". With `STRIPE_IDENTITY_WEBHOOK_SECRET`, `STRIPE_PAYMENTS_WEBHOOK_SECRET` and
 `STRIPE_CONNECT_WEBHOOK_SECRET` set to your own test-mode endpoint secrets, `stripe listen` can
 forward real test events to it, and their signatures are checked. The Stripe Identity adapter is
 wired in (below). That server keeps fake payment adapters, so the Checkout sessions those events

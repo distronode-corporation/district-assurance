@@ -15,6 +15,37 @@ released out of this file, from its dated `## [X.Y.Z] - YYYY-MM-DD` heading to t
 heading, and uses it as the GitHub release's text, with a link back here
 (`scripts/release-notes.mjs`). A release with no dated section is refused.
 
+## [Unreleased]
+
+The reference server can now be tried outside this machine: in a container, behind a public name
+and TLS, and behind a reverse proxy. Each of these is opt-in, and nothing changes for someone who
+runs it locally. The engine and the published package are unchanged.
+
+### Added
+
+- **A bind address for the reference server.** `HOST` sets the address `npm run ui` and
+  `npm run serve` listen on, still `127.0.0.1` by default; `0.0.0.0` is what a container needs.
+  Anything but loopback prints a warning that the server is a demo, not hardened for production
+  (#195).
+- **Public origins for the demo UI.** `PUBLIC_ORIGINS` (or `publicOrigins` on
+  `createReferenceServer`) lists the exact `scheme://host[:port]` origins the page is served on.
+  A request with one of their Hosts is served, any other is still refused, and there is no
+  wildcard. A run is started or stepped only from the listed origin, so the page works behind TLS
+  without trusting a forwarded header (#196, #197).
+- **A trusted proxy for the rate limit.** `TRUST_PROXY_ADDRESSES` or `TRUST_PROXY_HOPS` (or
+  `trustProxy`) lets the rate limit and the request log take the visitor's address from
+  `X-Forwarded-For`, read only from the proxies named. Without it the header is never read, as
+  before (#198).
+- **A container image for the demo.** `examples/reference-server/Dockerfile` runs the demo UI on
+  fake adapters as a non-root user, with no install, no build step and no secret, and the reference
+  server's README has a "Hosting the reference server" section (#199).
+
+### Changed
+
+- **The demo UI also answers the address a connection arrived on.** With its port, the IP address
+  the server was reached on counts as this machine's own name, as `127.0.0.1` does, so a container
+  platform's health check by address is answered. A rebound DNS name is still refused.
+
 ## [1.0.0] - 2026-11-28
 
 district-assurance 1.0.0 is 0.4.2's engine with a stable API. Nothing was removed or renamed, so a

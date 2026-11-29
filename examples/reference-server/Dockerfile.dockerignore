@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: Distronode Corporation
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# The build context for examples/reference-server/Dockerfile, as an allow-list: only what the image
+# copies, so no node_modules, .git, coverage or local file reaches the build.
+*
+!package.json
+!LICENSE
+!NOTICE
+!src
+!examples/reference-server/src
+!examples/reference-server/public

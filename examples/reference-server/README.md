@@ -50,9 +50,11 @@ How the page is kept small and safe:
   connect-src 'self'`, no inline script or style, no framing, plus `nosniff` and `no-referrer`.
   The page writes every value as text, never as markup.
 - On every route, receipts, key set and webhooks included, only a Host of `127.0.0.1`,
-  `localhost` or `[::1]` with the server's own port is served (a rebound DNS name or another port
-  gets `403`), and a run is started or stepped only by a JSON `POST` from the page's own origin,
-  which another site cannot send without a preflight this server never answers.
+  `localhost`, `[::1]` or the IP address the connection arrived on, with the server's own port, is
+  served (a rebound DNS name or another port gets `403`), plus the exact public origins you list
+  (below, "Hosting the reference server"); there is no wildcard. A run is started or stepped only
+  by a JSON `POST` from the page's own origin (`http://` on this machine's names, the listed origin
+  on a public one), which another site cannot send without a preflight this server never answers.
 - No secret reaches the browser: it sees session states, ledger entries, the receipt and the public
   key set, all of which hold no values the caller keyed. The Stripe routes on this server accept
   only the demo's published secret, so point `stripe listen` at `npm run serve` instead.
@@ -115,13 +117,68 @@ createReferenceServer({
 | `src/door-relay.ts` | an example door relay for Gate's `webhookRelay` adapter: checks the grant with Gate's public key and its workspace, refuses replays, works the door |
 | `src/flows.ts` | the demo's FlowConfig: the `owner-command`, `deposit`, `deposit-connect`, `entry` and `visit` flows |
 | `src/main.ts` | `npm run serve`: reads the environment, starts the server |
-| `src/ui.ts` | `npm run ui`: the server with the demo UI |
+| `src/ui.ts` | `npm run ui`: the server with the demo UI (`createUi(env)`) |
+| `src/hosting.ts` | the hosting settings: the bind address, the public origins and the trusted proxy, read from the environment (`hostingFromEnv`) |
+| `Dockerfile` | the demo UI in a container image (below, "Hosting the reference server") |
 | `public/` | the page: `index.html`, `style.css`, `app.js`, and `receipt-check.js` (no DOM, tested in Node) |
 | `src/e2e.ts` | `npm run demo:e2e`: the UI, the door relay and a real Stripe Checkout in test mode; `owner-command` and `visit` |
 | `src/stripe-adapters.ts` | `StripeCheckoutLinks`, a minimal PAY-1 Checkout adapter (test-mode keys only, platform mode, built-in fetch), and `StripeIdentityProvider`, the Stripe Identity adapter (VER-5) |
 | `src/carrier-adapters.ts` | Twilio Lookup and Telnyx Number Lookup carrier signal adapters (VER-4) |
 | `src/sqlite-stores.ts` | `openSqliteStores(path)`: optional persistent ledger and record store on `node:sqlite` (SRV-4); see below |
 | `src/anchor-adapters.ts` | `TimestampAuthorityAnchor` (an RFC 3161 time-stamp authority) and `RekorAnchor` (a Rekor v2 log plus an authority), `Anchor` adapters for `anchorLedger` (PRV-9); proven once against DigiCert's TSA and Sigstore's Rekor v2 (SPEC.md, Anchors) |
+
+## Hosting the reference server
+
+By default the server binds `127.0.0.1`, the demo UI answers this machine's own names only, and
+the rate limit counts each caller by its socket's address. To try the demo on a test host, a
+container platform or behind a reverse proxy, each of those is opened on purpose, by environment
+variable (`npm run ui` and `npm run serve`; `src/hosting.ts`), and a wrong value stops the server
+before it listens:
+
+| Variable | Default | |
+|---|---|---|
+| `PORT` | `8787` | the port; `0` takes any free one and names it in the first line |
+| `HOST` | `127.0.0.1` | the bind address, an IP address only: `0.0.0.0` for every IPv4 interface, as a container needs, or `::`. Anything but loopback prints a warning that this is a demo |
+| `PUBLIC_ORIGINS` | none | `npm run ui` only: comma-separated origins the page is served on, each exactly `scheme://host[:port]`, such as `https://demo.example.test`. A request with that Host is served, and a run is started or stepped only from that origin, so the page works behind TLS without trusting `X-Forwarded-Proto`. No wildcard, no path |
+| `TRUST_PROXY_ADDRESSES` | none | comma-separated proxy addresses or CIDR ranges (`10.0.0.0/8`). On a connection from one of them, the rate limit and the log take the caller from `X-Forwarded-For`: its last entry that is not one of these proxies. A client that connects directly is counted by its own address, whatever header it sends |
+| `TRUST_PROXY_HOPS` | none | instead of addresses: how many proxies stand in front of the server; the caller is that many entries from the end of `X-Forwarded-For`. Only where nothing can reach the server except through those proxies (a platform whose front end is the only way in), since a direct client could write the header itself |
+
+`X-Forwarded-For` is never read unless one of the `TRUST_PROXY_*` settings is given, because any
+client can send it. Without one, behind a proxy every visitor shares the proxy's address and its
+one rate-limit window. Check what your proxy or platform appends before choosing a hop count.
+
+The image (`Dockerfile`, built from the repository root of a release tag's checkout, since the npm
+package does not hold `examples/`):
+
+```sh
+docker build -f examples/reference-server/Dockerfile -t district-assurance-demo .
+docker run --rm -p 8787:8787 district-assurance-demo        # then open http://127.0.0.1:8787/
+docker run --rm -p 8787:8787 -e PUBLIC_ORIGINS=https://demo.example.test district-assurance-demo
+```
+
+Add `TRUST_PROXY_ADDRESSES` (or, only where the proxy is the one way in, `TRUST_PROXY_HOPS`) when
+the container sits behind a proxy; a port published straight to the network, as above, takes
+neither, since any client could then pick its own rate-limit window.
+
+It runs `npm run ui` (fake adapters, made-up records) as the non-root `node` user with
+`HOST=0.0.0.0`, from Node.js plus the sources the server imports: no install, no build step and no
+secret. The health route is `GET /healthz`, which answers on `127.0.0.1`, the container's own
+address and each public origin; the image's health check asks the address the server bound. Publish the container's port on the same number (`-p 8787:8787`),
+or list the other one as an origin (`PUBLIC_ORIGINS=http://127.0.0.1:9000`), since the Host check
+compares the port too. The stores are in memory, so a restart forgets every run and receipt; the
+SQLite stores (below) need a writable, owner-only directory on a POSIX file system with hard links,
+which a read-only or ephemeral container file system is not, so give them a volume if you use them.
+
+Before you put it anywhere public:
+
+- It is a demo, not hardened for production (ROADMAP.md, M8). Serve it over TLS, and list the
+  exact `https://` origin.
+- The demo UI's Stripe webhook routes accept the demo's published signing secret, so anyone who can
+  reach them can send it made-up events. On fake adapters that changes nothing outside the demo;
+  never give this server real data.
+- Give `npm run serve` test-mode Stripe keys only (it refuses anything but `rk_test_...`), and
+  never bake a key into an image: pass it at run time.
+- Every visitor shares the same newest 20 runs, and a run's id is its only key.
 
 ## Persistent stores (SQLite)
 
