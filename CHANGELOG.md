@@ -72,6 +72,11 @@ not bring one.
 - **The `chargeSavedCard` stub is gone from the pay exports.** It only ever threw
   `NotImplementedError`; the working entry point is the engine's `chargeSavedCard`. A placeholder
   is outside the 1.0 promise (ADR-39), so removing it is not a breaking change.
+- **Development tooling moved off three advisories.** The lockfile now resolves cross-spawn
+  7.1.2, minimatch 11.0.10 and glob 14.0.6 under c8, clearing GHSA-ghv9-86vm-4v8m,
+  GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f, GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4,
+  GHSA-hqmv-qgp3-jx75, GHSA-3924-r96c-gp9w, GHSA-qxr8-q827-836c and GHSA-c6wh-w8c3-cv3g. The
+  package installs none of them, so nothing changes for anyone who uses it (#214).
 
 ## [1.0.0] - 2026-11-28
 
