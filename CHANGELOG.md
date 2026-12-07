@@ -72,9 +72,10 @@ not bring one.
 - **The `chargeSavedCard` stub is gone from the pay exports.** It only ever threw
   `NotImplementedError`; the working entry point is the engine's `chargeSavedCard`. A placeholder
   is outside the 1.0 promise (ADR-39), so removing it is not a breaking change.
-- **Stripe updates wait for a deliberate move.** Dependabot no longer proposes stripe minor or
-  major releases, because stripe 23.2.0 pins a newer Stripe API version than the one this package
-  uses. The move to that version will be made by hand, with a Stripe test-mode proof (#217, #218).
+- **Stripe updates wait for a deliberate move.** Dependabot's routine version updates no longer
+  propose stripe minor or major releases, because stripe 23.2.0 pins a newer Stripe API version
+  than the one this package uses. A security update can still propose one. The move to that
+  version will be made by hand, with a Stripe test-mode proof (#217, #218).
 - **Development tooling moved off three advisories.** The lockfile now resolves cross-spawn
   7.1.2, minimatch 11.0.10 and glob 14.0.6 under c8, clearing GHSA-ghv9-86vm-4v8m,
   GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f, GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4,
