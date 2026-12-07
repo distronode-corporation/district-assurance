@@ -75,8 +75,9 @@ not bring one.
 - **Development tooling moved off three advisories.** The lockfile now resolves cross-spawn
   7.1.2, minimatch 11.0.10 and glob 14.0.6 under c8, clearing GHSA-ghv9-86vm-4v8m,
   GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f, GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4,
-  GHSA-hqmv-qgp3-jx75, GHSA-3924-r96c-gp9w, GHSA-qxr8-q827-836c and GHSA-c6wh-w8c3-cv3g. The
-  package installs none of them, so nothing changes for anyone who uses it (#214).
+  GHSA-hqmv-qgp3-jx75, GHSA-qxr8-q827-836c and GHSA-c6wh-w8c3-cv3g. minimatch goes to 11.0.10
+  rather than 11.0.8 to avoid GHSA-3924-r96c-gp9w, which covers 11.0.6 to 11.0.9. The package
+  installs none of them, so nothing changes for anyone who uses it (#214).
 
 ## [1.0.0] - 2026-11-28
 
