@@ -37,6 +37,12 @@ updates:
       # major comes with a deliberate engines change, not from a bot.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+      # stripe 23.2.0 narrows `apiVersion` to its own pinned Stripe API version, so a minor
+      # release can move the API this package talks to. The move to a new version is made by
+      # hand, with a Stripe test-mode proof (#218); drop this entry in that pull request.
+      # `update-types` holds back version updates only: a security update still comes through.
+      - dependency-name: stripe
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
     groups:
       # TypeScript writes the published dist/, so a person reads every update to it.
       npm-build-tools:
