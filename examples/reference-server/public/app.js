@@ -24,6 +24,8 @@ const REASONS = {
 
 /** @type {null | { runId: string, steps: string[], next: number, done: boolean, callId: string | null, receiptLink: string | null }} */
 let current = null;
+/** The current run's key, answered once when it started: the server reads or steps the run only with it. */
+let runKey = "";
 let busy = false;
 
 /**
@@ -41,7 +43,7 @@ async function api(path, init) {
  * @param {string} path
  * @param {unknown} body
  */
-const post = (path, body) => api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+const post = (path, body) => api(path, { method: "POST", headers: { "content-type": "application/json", "x-run-key": runKey }, body: JSON.stringify(body) });
 
 /** @param {string} text */
 function announce(text) {
@@ -279,7 +281,7 @@ async function render(view) {
 async function recover() {
   if (current === null) return "";
   try {
-    const view = await api(`/demo/runs/${current.runId}`);
+    const view = await api(`/demo/runs/${current.runId}`, { headers: { "x-run-key": runKey } });
     await render(view);
     if (view.done && view.callId !== null) return `The run is finished. ${await loadReceipt(view)}`;
     return `The run is at step ${view.next + 1} of ${view.steps.length}.`;
@@ -322,8 +324,9 @@ $("pick").addEventListener("submit", async (event) => {
   }
   setBusy(true);
   try {
-    const view = await post("/demo/runs", { flow: choice.value });
+    const { runKey: key, ...view } = await post("/demo/runs", { flow: choice.value });
     // Only once the new run exists: a failed start keeps the previous run and its receipt.
+    runKey = key;
     resetReceipt();
     lastReceipt = null;
     await render(view);

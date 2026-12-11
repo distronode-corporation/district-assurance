@@ -375,12 +375,12 @@ describe("the live demo's scripts (e2e.ts) on the fake", () => {
   after(() => new Promise<void>((resolve) => fake.server.close(() => resolve())));
   beforeEach(() => fake.reset());
 
-  async function runAll(runs: DemoRuns, flow: string): Promise<RunView> {
-    const run = await runs.start(flow);
-    let answer = await runs.step(run.runId);
-    while (answer.ok && !answer.view.done) answer = await runs.step(run.runId);
+  async function runAll(runs: DemoRuns, flow: string): Promise<RunView & { runKey: string }> {
+    const run = await runs.start(flow, "visitor");
+    let answer = await runs.step(run.runId, run.runKey);
+    while (answer.ok && !answer.view.done) answer = await runs.step(run.runId, run.runKey);
     assert.ok(answer.ok);
-    return answer.view;
+    return { ...answer.view, runKey: run.runKey };
   }
 
   async function world(options: Parameters<typeof e2eScripts>[1], clock: Clock = systemClock) {
@@ -425,16 +425,16 @@ describe("the live demo's scripts (e2e.ts) on the fake", () => {
     const { relay, runs } = await world({ pollMs: 1, waitMs: 5000, log: (label, detail) => lines.push(`${label} ${detail}`) });
     try {
       fake.paidAfterReads = 1;
-      const run = await runs.start("visit");
-      for (let i = 0; i < 3; i++) await runs.step(run.runId);
+      const run = await runs.start("visit", "visitor");
+      for (let i = 0; i < 3; i++) await runs.step(run.runId, run.runKey);
       fake.next = { status: 503, body: "{}" };
-      let answer = await runs.step(run.runId);
+      let answer = await runs.step(run.runId, run.runKey);
       assert.ok(answer.ok);
       assert.deepEqual([answer.view.results.at(-1)!.label, answer.view.results.at(-1)!.ok], [WAIT, true]);
-      const second = await runs.start("visit");
-      for (let i = 0; i < 3; i++) await runs.step(second.runId);
+      const second = await runs.start("visit", "visitor");
+      for (let i = 0; i < 3; i++) await runs.step(second.runId, second.runKey);
       fake.next = { status: 401, body: JSON.stringify({ error: { type: "authentication_error" } }) };
-      answer = await runs.step(second.runId);
+      answer = await runs.step(second.runId, second.runKey);
       assert.ok(answer.ok);
       assert.deepEqual([answer.view.results.at(-1)!.detail, answer.view.done], ["failed: internal error", true]);
       assert.ok(lines.includes(`${WAIT} FAILED: Stripe did not read the Checkout Session (HTTP 401, authentication_error)`));
@@ -446,22 +446,22 @@ describe("the live demo's scripts (e2e.ts) on the fake", () => {
   it("asks again after a body lost on the way, on the first read and while polling", async () => {
     const { relay, runs } = await world({ pollMs: 1, waitMs: 5000 });
     try {
-      const run = await runs.start("visit");
-      for (let i = 0; i < 2; i++) await runs.step(run.runId);
+      const run = await runs.start("visit", "visitor");
+      for (let i = 0; i < 2; i++) await runs.step(run.runId, run.runKey);
       fake.nextGet = "drop";
-      let answer = await runs.step(run.runId);
+      let answer = await runs.step(run.runId, run.runKey);
       assert.ok(answer.ok);
       assert.deepEqual([answer.view.results.at(-1)!.ok, answer.view.done], [true, false], "the link step read again after the lost body");
       fake.sessions.get([...fake.sessions.keys()].at(-1)!)!.paidAfterReads = 1;
       fake.nextGet = "drop";
-      answer = await runs.step(run.runId);
+      answer = await runs.step(run.runId, run.runKey);
       assert.ok(answer.ok);
       assert.match(answer.view.results.at(-1)!.detail, /session complete, payment paid/);
       // A body that arrived but is not JSON is Stripe's answer, not a lost read: the step ends.
-      const second = await runs.start("visit");
-      for (let i = 0; i < 3; i++) await runs.step(second.runId);
+      const second = await runs.start("visit", "visitor");
+      for (let i = 0; i < 3; i++) await runs.step(second.runId, second.runKey);
       fake.nextGet = { status: 200, body: "not json" };
-      answer = await runs.step(second.runId);
+      answer = await runs.step(second.runId, second.runKey);
       assert.ok(answer.ok);
       assert.deepEqual([answer.view.results.at(-1)!.detail, answer.view.done], ["failed: internal error", true]);
     } finally {
@@ -490,20 +490,20 @@ describe("the live demo's scripts (e2e.ts) on the fake", () => {
       // The wait ended before the link's deadline: the page is closed at Stripe all the same (L1 review round 2).
       assert.equal(fake.sessions.get(w.links.at(-1)!.linkId)!.status, "expired");
       assert.equal(visit.done, true, "a failed check ends the run: no door step after it");
-      assert.deepEqual(await runs.step(visit.runId), { ok: false, status: 409, error: "done" });
+      assert.deepEqual(await runs.step(visit.runId, visit.runKey), { ok: false, status: 409, error: "done" });
       assert.deepEqual(w.doorsOpened, []);
       assert.ok(lines.some((line) => line.includes("CHECK FAILED: not paid")));
-      const run = await runs.start("visit");
-      for (let i = 0; i < 3; i++) await runs.step(run.runId);
+      const run = await runs.start("visit", "visitor");
+      for (let i = 0; i < 3; i++) await runs.step(run.runId, run.runKey);
       fake.sessions.get(w.links.at(-1)!.linkId)!.status = "expired";
-      const answer = await runs.step(run.runId);
+      const answer = await runs.step(run.runId, run.runKey);
       assert.ok(answer.ok);
-      visit = answer.view;
+      visit = { ...answer.view, runKey: run.runKey };
       assert.deepEqual([visit.results.at(-1)!.ok, visit.results.at(-1)!.detail], [false, "the session expired unpaid"]);
       // A refusal from Stripe ends the run; the terminal names the status, type and code only.
       fake.next = { status: 400, body: JSON.stringify({ error: { type: "idempotency_error", message: `Keys for idempotent requests ... ${KEY}` } }) };
-      const third = await runs.start("visit");
-      for (let i = 0; i < 3; i++) await runs.step(third.runId);
+      const third = await runs.start("visit", "visitor");
+      for (let i = 0; i < 3; i++) await runs.step(third.runId, third.runKey);
       const failed = lines.find((line) => line.includes(") FAILED: "))!;
       assert.equal(failed, "pay: Checkout link created (Stripe test mode) FAILED: Stripe did not create the Checkout Session (HTTP 400, idempotency_error)");
     } finally {
@@ -516,22 +516,22 @@ describe("the live demo's scripts (e2e.ts) on the fake", () => {
     const clock: Clock = { now: () => new Date(Date.now() + offset) };
     const { w, relay, runs } = await world({ pollMs: 1 }, clock);
     try {
-      const run = await runs.start("visit");
-      for (let i = 0; i < 3; i++) await runs.step(run.runId);
+      const run = await runs.start("visit", "visitor");
+      for (let i = 0; i < 3; i++) await runs.step(run.runId, run.runKey);
       // The engine's deadline (the text plus 15 minutes) is already behind it.
       offset = 20 * 60_000;
-      const closed = await runs.step(run.runId);
+      const closed = await runs.step(run.runId, run.runKey);
       assert.ok(closed.ok);
       assert.deepEqual([closed.view.results.at(-1)!.ok, closed.view.results.at(-1)!.detail], [false, "not paid in time: the Checkout page is closed, start a new run"]);
       assert.equal(fake.sessions.get(w.links.at(-1)!.linkId)!.status, "expired");
       assert.deepEqual((await w.engine.state(closed.view.callId!)).paymentIds.length, 1);
 
       offset = 0;
-      const late = await runs.start("visit");
-      for (let i = 0; i < 3; i++) await runs.step(late.runId);
+      const late = await runs.start("visit", "visitor");
+      for (let i = 0; i < 3; i++) await runs.step(late.runId, late.runKey);
       offset = 20 * 60_000;
       fake.payOnExpire = true;
-      const paid = await runs.step(late.runId);
+      const paid = await runs.step(late.runId, late.runKey);
       assert.ok(paid.ok);
       assert.match(paid.view.results.at(-1)!.detail, /session complete, payment paid, livemode false; settled: true/);
     } finally {
@@ -547,17 +547,17 @@ describe("the live demo's scripts (e2e.ts) on the fake", () => {
     const stop = new AbortController();
     const { relay, runs } = await world({ pollMs: 60_000, signal: stop.signal });
     try {
-      const run = await runs.start("visit");
-      for (let i = 0; i < 3; i++) await runs.step(run.runId);
-      const waiting = runs.step(run.runId);
+      const run = await runs.start("visit", "visitor");
+      for (let i = 0; i < 3; i++) await runs.step(run.runId, run.runKey);
+      const waiting = runs.step(run.runId, run.runKey);
       setTimeout(() => stop.abort(), 50);
       const answer = await waiting;
       assert.ok(answer.ok);
       assert.deepEqual([answer.view.results.at(-1)!.ok, answer.view.results.at(-1)!.detail], [false, "stopped: the demo is shutting down"]);
       // Once stopped, a new run's Stripe read is cancelled at once: the link step ends the run.
-      const next = await runs.start("visit");
-      for (let i = 0; i < 2; i++) await runs.step(next.runId);
-      const after = await runs.step(next.runId);
+      const next = await runs.start("visit", "visitor");
+      for (let i = 0; i < 2; i++) await runs.step(next.runId, next.runKey);
+      const after = await runs.step(next.runId, next.runKey);
       assert.ok(after.ok);
       assert.deepEqual([after.view.results.at(-1)!.label, after.view.done], ["pay: Checkout link created (Stripe test mode)", true]);
     } finally {
@@ -575,8 +575,8 @@ describe("the live demo's scripts (e2e.ts) on the fake", () => {
       assert.deepEqual(flows.map((f) => f.flow), ["owner-command", "visit"]);
       assert.match(demo.relayUrl, /^http:\/\/127\.0\.0\.1:\d+\/unlock$/);
       const json = { "content-type": "application/json" };
-      const run = (await (await fetch(`${demo.base}/demo/runs`, { method: "POST", headers: json, body: JSON.stringify({ flow: "visit" }) })).json()) as { runId: string };
-      const next = () => fetch(`${demo.base}/demo/runs/${run.runId}/next`, { method: "POST", headers: json, body: "{}" });
+      const run = (await (await fetch(`${demo.base}/demo/runs`, { method: "POST", headers: json, body: JSON.stringify({ flow: "visit" }) })).json()) as { runId: string; runKey: string };
+      const next = () => fetch(`${demo.base}/demo/runs/${run.runId}/next`, { method: "POST", headers: { ...json, "x-run-key": run.runKey }, body: "{}" });
       for (let i = 0; i < 3; i++) assert.equal((await next()).status, 200);
       assert.equal(fake.seen.find((s) => s.method === "POST")!.form.get("success_url"), `${demo.base}/`);
       const reads = fake.seen.filter((s) => s.method === "GET").length;
