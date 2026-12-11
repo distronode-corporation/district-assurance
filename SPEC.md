@@ -1305,7 +1305,9 @@ contact notice (`sweepAlerts` sends it), for one that still owes its receipt (a 
 after the call ended; `endCall` signs it), for one with a refund of its payment not yet final (in
 flight, with the provider's answer still on its way, which `refundPayment` resumes, or `pending` at
 the provider, which its update settles), for one with a payment link still open (one `endCall`
-could not close at the provider, which `endCall` closes when called again), for one with a filed record whose confirmed mark it could
+could not close at the provider, which `endCall` closes when called again), for one with a
+saved-card charge the end settled `unknown` whose request is still out (its sender has recorded
+nothing since, and the charge was reserved less than 24 hours ago: section 14), for one with a filed record whose confirmed mark it could
 not make (the call keeps the marks it owes in `marksOwed` until the record store has them), and for
 one whose outbox still holds entries after it tried to flush them (the ledger refused them): the record is kept, and `flushPending` keeps
 listing it, until they are appended, so no pending entry (a `consent.recorded` written while the
@@ -2390,9 +2392,13 @@ card number, else `declined`); a throw is
   `no_answer_recorded`, actor `system`) before `call.ended` and the receipt's head, and one
   answered meanwhile keeps its answer. An answer that arrives later is still
   recorded, as `paid` or `declined` with `late: true`; the receipt already signed is not changed.
-  `removeCall` does not wait for it: when the record is gone by then, the late answer is appended
-  to the ledger on its own, once per charge (event id `[workspaceId, callId, event, paymentId]`),
-  and `chargeSavedCard` returns it; a lost answer then throws `unknown_call`.
+  `removeCall` waits for it: while the sender has recorded nothing since the end, and for up to 24
+  hours after the charge was reserved, the record is kept (`precondition_failed`), so the late
+  answer is written with the record and, like any write, stays in its outbox until the ledger
+  takes it. A sender that has not answered in 24 hours is taken to have stopped and the record can
+  go; should its answer still come, it is appended to the ledger on its own, once per charge
+  (event id `[workspaceId, callId, event, paymentId]`), and `chargeSavedCard` returns it (a ledger
+  that fails that append fails the call; a lost answer then throws `unknown_call`).
 - The receipt lists each charge in `payments` with `method: "saved_card"` (section 12), its status
   as the end of the call left it. Refunds,
   disputes and monthly report totals cover payment links only; a saved-card charge is refunded by

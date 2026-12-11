@@ -69,6 +69,11 @@ not bring one.
   made at each start under the same key id, so a restart invalidates earlier receipts (#202).
 - **`npm run demo:e2e` is local-only, and the docs say why.** It needs a Stripe test secret key,
   which never goes on a public host, so it has no hosted or container path (#209).
+- **A late saved-card answer is never lost to a failing ledger.** When the end of the call settled
+  a charge `unknown` and its answer is still on its way, `removeCall` keeps the record (for up to
+  a day after the charge was reserved), so the late answer is written with the record and stays in
+  its outbox until the ledger takes it. Before, a host that removed the record meanwhile could lose
+  the answer if the ledger then failed (#212).
 - **The `chargeSavedCard` stub is gone from the pay exports.** It only ever threw
   `NotImplementedError`; the working entry point is the engine's `chargeSavedCard`. A placeholder
   is outside the 1.0 promise (ADR-39), so removing it is not a breaking change.

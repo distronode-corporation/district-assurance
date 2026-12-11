@@ -238,7 +238,8 @@ export interface SavedCardChargeRequest {
    * engine reserved it, when the end of the call may settle it unknown. An adapter checks it right
    * before its request and, past it, answers `declined` (reason `not_after`) without sending. A
    * request already on its way to the provider is the provider's: the engine records its answer
-   * whenever it comes.
+   * whenever it comes, and keeps the ended call's record for it for up to 24 hours after the charge
+   * was reserved. An adapter gives up waiting (throws) well within that.
    */
   notAfter: string;
 }

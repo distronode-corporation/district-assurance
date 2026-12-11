@@ -741,6 +741,13 @@ link would be a second payment if the first went through.
 and a branch for a decline (pay by link instead), which flows cannot express (ADR-14). A host that
 wants a charge calls it on a call that runs no flow: while a flow runs, or after it has ended,
 `chargeSavedCard` is refused.
+**A late answer keeps the record (#212).** An answer that comes after the end of the call settled
+the charge `unknown` is written with the call record, so it goes through the outbox like any write
+and a ledger that refuses it leaves it pending. `removeCall` therefore waits while such a charge's
+sender has recorded nothing, for up to a day after the charge was reserved; a sender silent that
+long is taken to have stopped. Holding the record was chosen over a separate store for late
+answers: it needs no new adapter, and the outbox already retries until the ledger has the entry.
+Nothing is ever sent again.
 **Revisit** when a real provider adapter exists and a host needs charges inside a flow, or needs to
 resume an unknown charge on the call: both want the adapter's idempotency proven against the
 provider first.

@@ -82,6 +82,12 @@ export interface SavedCardCharge {
   providerRef: string | null;
   requestedAt: string;
   settledAt: string | null;
+  /**
+   * Set when the end of the call settled the charge `unknown` while its request was still out, and
+   * removed once the sender records whatever came back: until then `removeCall` keeps the record,
+   * so a late answer goes through the outbox like any write.
+   */
+  answerDue?: true;
 }
 
 /** Whose account takes the money, per flow step. */
