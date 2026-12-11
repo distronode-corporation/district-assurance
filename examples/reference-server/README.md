@@ -148,6 +148,26 @@ before it listens:
 client can send it. Without one, behind a proxy every visitor shares the proxy's address and its
 one rate-limit window. Check what your proxy or platform appends before choosing a hop count.
 
+**Checked behind nginx and Caddy** (#206). The image ran behind nginx 1.29 (`proxy_set_header
+X-Forwarded-For $proxy_add_x_forwarded_for;`, which appends the connecting address to what the
+client sent) and Caddy 2 (`reverse_proxy` with its defaults), each on its own address on a private
+network, with its port also published straight to the client. Each client request carried a
+forged `X-Forwarded-For: 203.0.113.9`. The address the server logged for each request:
+
+| Setting | Through nginx | Through Caddy | Straight to the server's port |
+|---|---|---|---|
+| none | the proxy's address | the proxy's address | the client's address |
+| `TRUST_PROXY_ADDRESSES=<nginx>,<caddy>` | the client's address | the client's address | the client's address |
+| `TRUST_PROXY_HOPS=1` | the client's address | the client's address | `203.0.113.9`, the forged entry |
+
+So behind a reverse proxy you run, give `TRUST_PROXY_ADDRESSES` the proxy's own address (or its
+subnet): the forged entry is never read, whether the client goes through the proxy or around it.
+`TRUST_PROXY_HOPS` gives the same answer through the proxy, but a client that reaches the
+server's port directly picks its own rate-limit window. Use it only where the platform's front
+end is the one way in, which the server cannot check. A managed platform's front end (Cloud Run,
+Fly.io and the like) has not been checked here: look at what it appends, from which address,
+before you pick either setting.
+
 From the first release after 1.0.0, each release publishes the image, built by the release
 workflow from the tagged commit, as `ghcr.io/distronode-corporation/district-assurance-demo:X.Y.Z`
 with a signed provenance attestation. Pull it by digest, not by tag, after checking the

@@ -87,6 +87,10 @@ not bring one.
   a day after the charge was reserved), so the late answer is written with the record and stays in
   its outbox until the ledger takes it. Before, a host that removed the record meanwhile could lose
   the answer if the ledger then failed (#212).
+- **The proxy settings, checked behind nginx and Caddy.** The reference server's README records
+  what each `TRUST_PROXY_*` setting counted behind nginx and Caddy, with a forged
+  `X-Forwarded-For`, and recommends `TRUST_PROXY_ADDRESSES` behind a proxy you run, since a hop
+  count lets a client that reaches the port directly choose its own rate-limit window (#206).
 - **The `chargeSavedCard` stub is gone from the pay exports.** It only ever threw
   `NotImplementedError`; the working entry point is the engine's `chargeSavedCard`. A placeholder
   is outside the 1.0 promise (ADR-39), so removing it is not a breaking change.
