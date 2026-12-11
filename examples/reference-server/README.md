@@ -160,8 +160,10 @@ forged `X-Forwarded-For: 203.0.113.9`. The address the server logged for each re
 | `TRUST_PROXY_ADDRESSES=<nginx>,<caddy>` | the client's address | the client's address | the client's address |
 | `TRUST_PROXY_HOPS=1` | the client's address | the client's address | `203.0.113.9`, the forged entry |
 
-So behind a reverse proxy you run, give `TRUST_PROXY_ADDRESSES` the proxy's own address (or its
-subnet): the forged entry is never read, whether the client goes through the proxy or around it.
+So behind a reverse proxy you run, give `TRUST_PROXY_ADDRESSES` the proxy's own address, or a
+range that holds proxies only: then the forged entry is never read, whether the client goes
+through the proxy or around it. A range shared with clients lets any client in it forge the
+entry, since a connection from that range is taken to be a proxy's.
 `TRUST_PROXY_HOPS` gives the same answer through the proxy, but a client that reaches the
 server's port directly picks its own rate-limit window. Use it only where the platform's front
 end is the one way in, which the server cannot check. A managed platform's front end (Cloud Run,
@@ -171,10 +173,11 @@ before you pick either setting.
 From the first release after 1.0.0, each release publishes the image, built by the release
 workflow from the tagged commit, as `ghcr.io/distronode-corporation/district-assurance-demo:X.Y.Z`
 with a signed provenance attestation. Pull it by digest, not by tag, after checking the
-attestation (the package's README, "Verify a release"):
+attestation (the package's README, "Verify a release"); `<digest>` is the whole `sha256:...`
+value:
 
 ```sh
-docker pull ghcr.io/distronode-corporation/district-assurance-demo@sha256:<digest>
+docker pull ghcr.io/distronode-corporation/district-assurance-demo@<digest>
 ```
 
 Or build it yourself (`Dockerfile`, from the repository root of a release tag's checkout, since
@@ -205,8 +208,9 @@ restart `/.well-known/receipt-keys.json` publishes a new key and a receipt signe
 longer checks against it. Both servers log each answered request as one JSON line on standard
 output (`RequestLog` in `src/app.ts`: time, address, method, route, status, error code, ms), which
 is the access log a platform collects. `STORE_DIR` (the SQLite stores, below) needs a writable,
-owner-only directory on a POSIX file system with hard links, which a read-only or ephemeral
-container file system is not, so give it a volume owned by the image's `node` user:
+owner-only directory on a POSIX file system with hard links, which a read-only container file
+system is not. The checks cannot tell whether the storage outlives the container, so give it a
+persistent volume owned by the image's `node` user:
 
 ```sh
 docker run --rm -p 8787:8787 -v demo-store:/data -e STORE_DIR=/data district-assurance-demo

@@ -564,7 +564,8 @@ export type StoreDirectoryOptions = {
  * error: an absolute path to a directory that exists, owned by the server's user and owner-only
  * (no access for group or others: chmod 700), that the server can write, on a filesystem that
  * supports hard links (a new database file is linked into place, `openSqliteDatabase`). A
- * read-only or ephemeral container filesystem fails here, at startup, not at the first write. The
+ * read-only container filesystem fails here, at startup, not at the first write. Whether the
+ * storage outlives the container cannot be checked: the operator gives it a persistent volume. The
  * database is `district-assurance.db` in the directory; `openSqliteDatabase` then checks the
  * directory's ancestors and the file itself.
  */
@@ -578,9 +579,9 @@ export function openStoreDirectory(directory: string, options: StoreDirectoryOpt
   if (!target.isDirectory()) throw new Error(`STORE_DIR: ${directory} is not a directory`);
   if ((target.mode & 0o077) !== 0) throw new Error(`STORE_DIR: ${real} is open to group or others; make it owner-only (chmod 700) first`);
   try {
-    accessSync(real, constants.W_OK);
+    accessSync(real, constants.W_OK | constants.X_OK);
   } catch {
-    throw new Error(`STORE_DIR: ${real} is not writable by the server (a read-only filesystem?); give it a writable directory`);
+    throw new Error(`STORE_DIR: ${real} is not writable and searchable by the server (a read-only filesystem, or no x bit?); give it a writable directory (chmod 700)`);
   }
   probeHardLinks(real, options.link ?? linkSync);
   return openSqliteStores(join(real, STORE_FILE));

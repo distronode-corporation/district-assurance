@@ -88,9 +88,11 @@ describe("STORE_DIR (#203)", () => {
     }
   });
 
-  it("refuses a directory the server cannot write, as on a read-only filesystem", { skip: posix.skip || (process.getuid?.() === 0 ? "root writes anywhere" : false) }, () => {
-    const dir = directory(0o500);
-    assert.throws(() => openStoreDirectory(dir), /is not writable by the server \(a read-only filesystem\?\)/);
+  it("refuses a directory the server cannot write or search, as on a read-only filesystem", { skip: posix.skip || (process.getuid?.() === 0 ? "root writes anywhere" : false) }, () => {
+    for (const mode of [0o500, 0o600]) {
+      const dir = directory(mode);
+      assert.throws(() => openStoreDirectory(dir), /is not writable and searchable by the server \(a read-only filesystem, or no x bit\?\)/, mode.toString(8));
+    }
   });
 
   it("refuses a filesystem without hard links, and removes its probe", posix, () => {

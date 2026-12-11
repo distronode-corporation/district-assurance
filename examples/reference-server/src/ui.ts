@@ -64,17 +64,25 @@ export function uiLog(entry: RequestLog): void {
 export function createUi(env: Readonly<Record<string, string | undefined>>, options: UiOptions = {}): Ui {
   const hosting = hostingFromEnv(env);
   const stores = hosting.storeDir === undefined ? undefined : openStoreDirectory(hosting.storeDir);
-  const world = createDemoWorld(stores === undefined ? {} : { stores, ids: randomIds });
-  const server = createReferenceServer({
-    engine: world.engine,
-    clock: world.t.clock,
-    stripeSecrets: { identity: [DEMO_SECRET], payments: [DEMO_SECRET], connect: [DEMO_CONNECT_SECRET] },
-    ui: new DemoRuns(world),
-    receiptLinks: world.receiptLinks,
-    publicOrigins: hosting.publicOrigins,
-    ...(hosting.trustProxy === undefined ? {} : { trustProxy: hosting.trustProxy }),
-    ...(options.log === undefined ? {} : { log: options.log }),
-  });
+  let world: DemoWorld;
+  let server: Server;
+  try {
+    world = createDemoWorld(stores === undefined ? {} : { stores, ids: randomIds });
+    server = createReferenceServer({
+      engine: world.engine,
+      clock: world.t.clock,
+      stripeSecrets: { identity: [DEMO_SECRET], payments: [DEMO_SECRET], connect: [DEMO_CONNECT_SECRET] },
+      ui: new DemoRuns(world),
+      receiptLinks: world.receiptLinks,
+      publicOrigins: hosting.publicOrigins,
+      ...(hosting.trustProxy === undefined ? {} : { trustProxy: hosting.trustProxy }),
+      ...(options.log === undefined ? {} : { log: options.log }),
+    });
+  } catch (error) {
+    // The database is closed before the error goes up, so a caller that catches it holds nothing open.
+    stores?.close();
+    throw error;
+  }
   const listen = () =>
     new Promise<string>((resolve, reject) => {
       server.once("error", reject);

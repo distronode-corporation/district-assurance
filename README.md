@@ -175,16 +175,22 @@ against that bundle instead of looking the attestation up.
 The reference server's demo image: from the first release after 1.0.0, the same workflow builds
 `examples/reference-server/Dockerfile` from the tagged commit and pushes it to
 `ghcr.io/distronode-corporation/district-assurance-demo:X.Y.Z`, with a Sigstore-signed SLSA
-provenance attestation on its digest. Pull it by digest, and check the attestation first (the
-digest is in the release run's summary, or `docker buildx imagetools inspect` of the tag):
+provenance attestation on its digest. Pull it by digest, and check the attestation first.
+`<digest>` is the whole `sha256:...` value, from the release run's summary or `docker buildx
+imagetools inspect` of the tag; `<commit>` is the commit the verified tag `vX.Y.Z` names (`git
+rev-parse vX.Y.Z^{commit}`), so an image built from any other release is refused:
 
 ```sh
-gh attestation verify oci://ghcr.io/distronode-corporation/district-assurance-demo@sha256:<digest> \
+gh attestation verify oci://ghcr.io/distronode-corporation/district-assurance-demo@<digest> \
   --repo distronode-corporation/district-assurance \
   --signer-workflow distronode-corporation/district-assurance/.github/workflows/release.yml \
-  --source-ref refs/heads/main
-docker pull ghcr.io/distronode-corporation/district-assurance-demo@sha256:<digest>
+  --source-ref refs/heads/main \
+  --source-digest <commit>
+docker pull ghcr.io/distronode-corporation/district-assurance-demo@<digest>
 ```
+
+The image's package on ghcr.io is made public once, by hand, after the first release pushes it;
+until then pulling it needs a GitHub login with access to it.
 
 It is the demo (fake adapters, made-up records), not hardened for production; the reference
 server's README has its settings.

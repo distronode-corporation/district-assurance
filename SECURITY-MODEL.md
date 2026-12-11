@@ -818,8 +818,9 @@ after the check, an adapter that ignores `notAfter`, or a request slow to reach 
 still charge, so `unknown` never means not charged, and the late answer is recorded, flagged late.
 `removeCall` keeps the ended call's record while such a charge may still answer (for up to a day
 after it was reserved), so the answer is written with the record and stays in its outbox while the
-ledger refuses it (tested); one that comes after the record went is still appended on its own
-(tested). The host
+ledger refuses it until the host's flush appends it (tested); one that comes more than a day late,
+after the record went, is appended on its own with no outbox, so a ledger that fails that append
+fails the call and leaves the answer with the provider only (tested). The host
 settles unknown charges with its provider. A provider id the ledger cannot carry (a lone
 surrogate, a card number) is read as an unreadable answer, `unknown` (tested). Ledger entries
 carry the payment id, the amount, the mode, the provider's charge id and a decline reason only when
