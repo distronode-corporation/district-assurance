@@ -62,9 +62,10 @@ How the page is kept small and safe:
 - A run is its starter's: `POST /demo/runs` answers a run key once, the server keeps only the key's
   hash, and the run is read or stepped only with that key (a missing or wrong key answers `404`,
   as an unknown run does). The page holds the key in memory, so a reload starts over.
-- The server keeps the newest 20 runs, and each visitor's newest 3 (the visitor is the caller the
-  rate limit counts), so a visitor's new run replaces their own oldest before anyone else's. Like
-  the rest of this server it is a local demo, not hardened for production.
+- The server keeps each visitor's newest 3 runs (the visitor is the caller the rate limit counts):
+  a visitor who already holds 3 replaces their own oldest. Beyond that it keeps the newest 20 of
+  all, so once the pool is full a new run replaces the oldest run, whoever started it. Like the
+  rest of this server it is a local demo, not hardened for production.
 - The sample receiver of record deliveries (`POST /webhooks/records`) keeps the idempotency keys it
   has received in memory only, so a restart forgets them and a redelivered record is applied again.
   A real receiver must store them durably, and mark a key received in the same transaction that

@@ -9,7 +9,8 @@
 // Each run is the visitor's who started it (#205): starting one answers, once, a run key, and the
 // run is read or stepped only with that key, so knowing a run's id is not enough. Only the key's
 // hash is kept. Each visitor (the caller the rate limit counts) holds a few runs at most, beside
-// the shared pool, so one visitor starting runs replaces their own older ones, not other visitors'.
+// the shared pool, so one visitor starting run after run replaces their own older ones, and takes
+// at most that many places in the pool.
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 
 import { EngineError, verifyChain, type AuditEntry, type FlowPosition, type SessionState } from "../../../src/index.ts";

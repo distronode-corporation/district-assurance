@@ -92,8 +92,8 @@ not bring one.
   `stripeSecrets` (#204).
 - **Each demo run is its visitor's.** Starting a run answers a run key once, and the run is read
   or stepped only with it (the page sends it as `X-Run-Key`), so a run's id alone no longer
-  opens it. Each visitor holds 3 runs at most beside the shared pool of 20, and a visitor's new
-  run replaces their own oldest (#205).
+  opens it. Each visitor holds 3 runs at most beside the shared pool of 20: a visitor who
+  already holds 3 replaces their own oldest with a new one (#205).
 
 ## [1.0.0] - 2026-11-28
 
