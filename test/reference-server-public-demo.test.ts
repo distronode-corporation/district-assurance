@@ -120,7 +120,7 @@ describe("the demo UI's runs (#205)", () => {
     }
   });
 
-  it("caps each visitor's runs, replacing that visitor's oldest and never another's", async () => {
+  it("caps each visitor's runs by replacing their own oldest, and past the shared pool the oldest of all", async () => {
     const world = createDemoWorld();
     try {
       const runs = new DemoRuns(world, 20, SCRIPTS, 2);
