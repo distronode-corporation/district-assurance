@@ -133,9 +133,9 @@ export class DemoRuns {
   }
 
   async #view(run: Run): Promise<RunView> {
-    const { engine, t } = this.#world;
+    const { engine, ledger } = this.#world;
     const callId = run.call.callId === "" ? null : run.call.callId;
-    const all = await t.ledger.list();
+    const all = await ledger.list();
     const chain = verifyChain(all);
     return {
       runId: run.runId,

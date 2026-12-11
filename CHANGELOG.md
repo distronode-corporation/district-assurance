@@ -59,6 +59,13 @@ not bring one.
   entries. `FakeSavedCards` in `district-assurance/testing` stands in for a
   real adapter in tests.
 
+- **Durable stores for the reference server, opt-in.** `STORE_DIR` gives `npm run ui` and
+  `npm run serve` a directory that keeps the ledger, the subjects and the confirmed records across
+  a restart, in SQLite. At start the server checks that the directory is an absolute path that
+  exists, owner-only, writable and on a filesystem with hard links, and stops with the reason if
+  not, so a read-only container filesystem fails at once rather than at the first write. The image
+  has an empty owner-only `/data` to mount a volume on (#203).
+
 ### Changed
 
 - **The demo UI also answers the address a connection arrived on.** With its port, the IP address

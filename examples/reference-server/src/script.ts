@@ -22,13 +22,17 @@ import {
   subjectKeyFor,
   webhookRelay,
   type AccessController,
+  type AuditEntry,
+  type AuditLedger,
   type Clock,
   type Engine,
   type FlowConfig,
   type IdGenerator,
   type PaymentLinks,
+  type RecordStore,
   type SignedAccessGrant,
   type SignedReceipt,
+  type SubjectRecord,
 } from "../../../src/index.ts";
 import { FixedClock, TEST_KNOWLEDGE_KEY, createTestEngine, generateTestSigner, testSubject, type TestEngine } from "../../../src/testing/index.ts";
 import { createDoorRelay } from "./door-relay.ts";
@@ -51,8 +55,20 @@ export interface CreatedLink {
   url: string;
 }
 
-/** What `npm run demo:e2e` changes in the world; the fake demo and the UI pass nothing. */
+/**
+ * The stores the demo keeps across a restart when given a durable directory (`STORE_DIR`,
+ * `openStoreDirectory`): the record store, which the world writes its made-up subjects into, and
+ * the ledger, which each run's view reads.
+ */
+export interface DemoStores {
+  records: RecordStore & { putSubject(workspaceId: string, subject: SubjectRecord): void };
+  ledger: AuditLedger & { list(): Promise<AuditEntry[]> };
+}
+
+/** What `npm run demo:e2e` changes in the world; the fake demo and the UI pass nothing, unless `STORE_DIR` is set. */
 export interface DemoWorldOptions {
+  /** Durable stores in place of the test engine's memory ones (the UI with `STORE_DIR`). */
+  stores?: DemoStores;
   /** The payments adapter. Default: the test engine's fake. */
   payments?: PaymentLinks;
   /** Default: the test engine's fixed clock. The live demo passes the wall clock (Stripe and the relay read it). */
@@ -78,6 +94,8 @@ export interface DemoWorld {
   other: Engine;
   /** The reference server's base URL, set once it listens. */
   base: string;
+  /** The ledger both engines append to: `t.ledger`, or the durable one given in `stores`. */
+  ledger: DemoStores["ledger"];
   /** Signs a Stripe event with the demo secret (the Connect one on the Connect route) and posts it. */
   stripe(path: string, type: string, object: Record<string, unknown>, account?: string): Promise<Record<string, unknown>>;
   /** Gate's one door controller, the relay adapter to the example door relay, on both engines. */
@@ -180,12 +198,13 @@ export function createDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     config,
     ...(options.clock === undefined ? {} : { clock: options.clock }),
     ...(options.ids === undefined ? {} : { ids: options.ids }),
-    adapters: { access: { lobby }, accessSigner, ...(recorded === undefined ? {} : { payments: recorded }) },
+    adapters: { access: { lobby }, accessSigner, ...(recorded === undefined ? {} : { payments: recorded }), ...(options.stores === undefined ? {} : { records: options.stores.records, ledger: options.stores.ledger }) },
   });
+  const { records, ledger } = options.stores ?? t;
   const payments = recorded ?? t.payments;
   const clock = options.clock ?? t.clock;
-  t.records.putSubject("ws_test", testSubject(TEST_KNOWLEDGE_KEY, { accountNumber: OWNER_ACCOUNT, phoneOnFile: "+15555550101", knowledge: {}, pin: OWNER_PIN }));
-  t.records.putSubject(
+  records.putSubject("ws_test", testSubject(TEST_KNOWLEDGE_KEY, { accountNumber: OWNER_ACCOUNT, phoneOnFile: "+15555550101", knowledge: {}, pin: OWNER_PIN }));
+  records.putSubject(
     "ws_test",
     testSubject(TEST_KNOWLEDGE_KEY, { accountNumber: "12345678", phoneOnFile: "+15555550100", knowledge: { dob: "19850214" } }),
   );
@@ -196,7 +215,7 @@ export function createDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     config,
     clock,
     ids: options.ids ?? t.ids,
-    adapters: { ledger: t.ledger, sessions: t.sessions, records: t.records, identity: t.identity, carrier: t.carrier, messages: t.messages, payments, counters: t.counters, dialer: t.dialer, signer: generateTestSigner(), access: { lobby }, accessSigner },
+    adapters: { ledger, sessions: t.sessions, records, identity: t.identity, carrier: t.carrier, messages: t.messages, payments, counters: t.counters, dialer: t.dialer, signer: generateTestSigner(), access: { lobby }, accessSigner },
   });
   let n = 0;
   const world: DemoWorld = {
@@ -204,6 +223,7 @@ export function createDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     engine: t.engine,
     other,
     base: "",
+    ledger,
     receiptLinks: new ReceiptLinks(),
     lobby,
     doorsOpened,

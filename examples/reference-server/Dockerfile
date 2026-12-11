@@ -18,11 +18,16 @@
 FROM node:24.22.3-alpine3.24@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
 
 WORKDIR /app
-# Owned by root and read-only to the server's user: it writes nothing (its stores are in memory).
+# Owned by root and read-only to the server's user: it writes nothing there (its stores are in
+# memory, or with STORE_DIR in /data).
 COPY package.json LICENSE NOTICE ./
 COPY src/ src/
 COPY examples/reference-server/src/ examples/reference-server/src/
 COPY examples/reference-server/public/ examples/reference-server/public/
+
+# The mount point for STORE_DIR (#203), owner-only and the server's user's: a volume mounted on it
+# takes that owner and mode. Unused unless STORE_DIR=/data is set; empty in the image.
+RUN mkdir -m 700 /data && chown node:node /data
 
 # Every interface, as a container needs; the platform's PORT, when it sets one, wins over 8787.
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=8787

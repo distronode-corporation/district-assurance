@@ -12,6 +12,8 @@
 //   PUBLIC_ORIGINS          the public origins the page is served on, such as https://demo.example.test
 //   TRUST_PROXY_ADDRESSES   the proxies whose X-Forwarded-For the rate limit believes, or
 //   TRUST_PROXY_HOPS        how many proxies stand in front of the server
+//   STORE_DIR               an owner-only directory that keeps the ledger, subjects and records
+//                           across a restart (SQLite); unset, they live in memory
 //
 // Each answered request is logged as one JSON line on standard output, as `npm run serve` logs
 // them (`RequestLog` in app.ts), with the wall-clock time: the demo's own clock is a fixed one.
@@ -22,11 +24,14 @@
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
+import { randomIds } from "../../../src/index.ts";
+
 import { createReferenceServer, logJsonLines, type RequestLog } from "./app.ts";
 import { DemoRuns } from "./demo-runs.ts";
 import { hostingFromEnv, selfBase, type Hosting } from "./hosting.ts";
 import { guardLogStream, isProgram } from "./main.ts";
 import { DEMO_CONNECT_SECRET, DEMO_SECRET, createDemoWorld, type DemoWorld } from "./script.ts";
+import { openStoreDirectory } from "./sqlite-stores.ts";
 
 export interface Ui {
   server: Server;
@@ -34,6 +39,8 @@ export interface Ui {
   hosting: Hosting;
   /** Listens where `hosting` says, and sets the world's base URL to how this process reaches it. */
   listen(): Promise<string>;
+  /** Closes the durable stores' database, with `STORE_DIR`; nothing to do without it. */
+  closeStores(): void;
 }
 
 export interface UiOptions {
@@ -49,10 +56,15 @@ export function uiLog(entry: RequestLog): void {
   logJsonLines({ ...entry, time: new Date().toISOString() });
 }
 
-/** The demo UI's server, from the environment; a hosting setting that is wrong throws here. */
+/**
+ * The demo UI's server, from the environment; a hosting setting that is wrong throws here, and so
+ * does a `STORE_DIR` the stores cannot use. With `STORE_DIR` the engine's ids are random, since the
+ * ledger outlives the process and a restarted `call_1` would collide with the last one's entries.
+ */
 export function createUi(env: Readonly<Record<string, string | undefined>>, options: UiOptions = {}): Ui {
   const hosting = hostingFromEnv(env);
-  const world = createDemoWorld();
+  const stores = hosting.storeDir === undefined ? undefined : openStoreDirectory(hosting.storeDir);
+  const world = createDemoWorld(stores === undefined ? {} : { stores, ids: randomIds });
   const server = createReferenceServer({
     engine: world.engine,
     clock: world.t.clock,
@@ -73,7 +85,7 @@ export function createUi(env: Readonly<Record<string, string | undefined>>, opti
         resolve(world.base);
       });
     });
-  return { server, world, hosting, listen };
+  return { server, world, hosting, listen, closeStores: () => stores?.close() };
 }
 
 if (isProgram(process.argv[1], import.meta.url)) {
@@ -81,7 +93,8 @@ if (isProgram(process.argv[1], import.meta.url)) {
   const ui = createUi(process.env, { log: uiLog });
   for (const warning of ui.hosting.warnings) console.warn(warning);
   void ui.listen().then((base) => {
-    const extra = ui.hosting.publicOrigins.length === 0 ? "" : `; also served on ${ui.hosting.publicOrigins.join(", ")}`;
+    const origins = ui.hosting.publicOrigins.length === 0 ? "" : `; also served on ${ui.hosting.publicOrigins.join(", ")}`;
+    const extra = `${origins}${ui.hosting.storeDir === undefined ? "" : `; ledger and records kept in ${ui.hosting.storeDir}`}`;
     console.log(`District Assurance demo UI on ${base}/ (fake adapters${extra})`);
   });
 }

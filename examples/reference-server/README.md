@@ -142,6 +142,7 @@ before it listens:
 | `PUBLIC_ORIGINS` | none | `npm run ui` only: comma-separated origins the page is served on, each exactly `scheme://host[:port]`, such as `https://demo.example.test`. A request with that Host is served, and a run is started or stepped only from that origin, so the page works behind TLS without trusting `X-Forwarded-Proto`. No wildcard, no path |
 | `TRUST_PROXY_ADDRESSES` | none | comma-separated proxy addresses or CIDR ranges (`10.0.0.0/8`). On a connection from one of them, the rate limit and the log take the caller from `X-Forwarded-For`: its last entry that is not one of these proxies. A client that connects directly is counted by its own address, whatever header it sends |
 | `TRUST_PROXY_HOPS` | none | instead of addresses: how many proxies stand in front of the server; the caller is that many entries from the end of `X-Forwarded-For`. Only where nothing can reach the server except through those proxies (a platform whose front end is the only way in), since a direct client could write the header itself |
+| `STORE_DIR` | none | an absolute path to an existing directory that keeps the ledger, the subjects and the confirmed records across a restart, in `district-assurance.db` (the SQLite stores below). It must be owned by the server's user and owner-only (`chmod 700`), writable, and on a filesystem with hard links; the server checks each at start and stops with the reason. With it, the engine's ids are random, since the ledger outlives the process. Runs, receipt links and call sessions stay in memory |
 
 `X-Forwarded-For` is never read unless one of the `TRUST_PROXY_*` settings is given, because any
 client can send it. Without one, behind a proxy every visitor shares the proxy's address and its
@@ -174,8 +175,17 @@ limit. The receipt signing key is also made at start, under the same key id each
 restart `/.well-known/receipt-keys.json` publishes a new key and a receipt signed before it no
 longer checks against it. Both servers log each answered request as one JSON line on standard
 output (`RequestLog` in `src/app.ts`: time, address, method, route, status, error code, ms), which
-is the access log a platform collects. The SQLite stores (below) need a writable, owner-only directory on a POSIX file system with hard links,
-which a read-only or ephemeral container file system is not, so give them a volume if you use them.
+is the access log a platform collects. `STORE_DIR` (the SQLite stores, below) needs a writable,
+owner-only directory on a POSIX file system with hard links, which a read-only or ephemeral
+container file system is not, so give it a volume owned by the image's `node` user:
+
+```sh
+docker run --rm -p 8787:8787 -v demo-store:/data -e STORE_DIR=/data district-assurance-demo
+```
+
+The image's `/data` is empty, owned by `node` and owner-only, and a new named volume mounted there
+takes that owner and mode. A bind mount keeps the host directory's own, so make that one
+owner-only and owned by the container's `node` user (uid 1000) first.
 
 Before you put it anywhere public:
 
@@ -195,7 +205,9 @@ Before you put it anywhere public:
 ## Persistent stores (SQLite)
 
 `openSqliteStores(path)` keeps the ledger, the subjects and the confirmed records in one SQLite
-file, so a restarted server keeps them.
+file, so a restarted server keeps them. Both entry points open them with `STORE_DIR`
+(`openStoreDirectory`, which checks the directory first: absolute, existing, owner-only, writable,
+and with hard links).
 
 **The file-backed stores are POSIX only. On Windows, `openSqliteStores` refuses a database file**:
 mode 0600 sets no ACL there, so the file would be as readable as its folder, and there is no

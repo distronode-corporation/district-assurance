@@ -152,6 +152,11 @@ export interface Hosting {
   port: number;
   publicOrigins: string[];
   trustProxy?: TrustProxy;
+  /**
+   * A durable store directory for the ledger, the subjects and the records callers confirmed
+   * (`openStoreDirectory`); absent, they live in process memory and a restart loses them.
+   */
+  storeDir?: string;
   /** What to tell the person starting it before it listens; empty for the defaults. */
   warnings: string[];
 }
@@ -167,6 +172,7 @@ const list = (value: string | undefined): string[] => (value ?? "").split(",").m
  *   PUBLIC_ORIGINS          comma-separated public origins the demo UI answers on
  *   TRUST_PROXY_ADDRESSES   comma-separated proxy addresses or CIDR ranges whose X-Forwarded-For is read
  *   TRUST_PROXY_HOPS        or: how many proxies stand in front of the server
+ *   STORE_DIR               an owner-only directory for the durable SQLite stores; checked when they open
  */
 export function hostingFromEnv(env: Readonly<Record<string, string | undefined>>): Hosting {
   const host = bindHost(env.HOST);
@@ -188,5 +194,6 @@ export function hostingFromEnv(env: Readonly<Record<string, string | undefined>>
   for (const origin of origins) {
     if (origin.startsWith("http:")) warnings.push(`PUBLIC_ORIGINS: ${origin} is plain http; serve a public demo over https.`);
   }
-  return { host, port, publicOrigins: origins, ...(trustProxy === undefined ? {} : { trustProxy }), warnings };
+  const storeDir = env.STORE_DIR ?? "";
+  return { host, port, publicOrigins: origins, ...(trustProxy === undefined ? {} : { trustProxy }), ...(storeDir === "" ? {} : { storeDir }), warnings };
 }
