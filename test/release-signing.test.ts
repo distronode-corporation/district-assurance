@@ -289,14 +289,45 @@ describe("the shape that keeps an unsigned tag from publishing", () => {
     assert.doesNotMatch(job("dry-run"), /id-token|contents: write/);
   });
 
-  it("holds the OIDC scope only in the tag and publish jobs, and write access to contents only in the tag and release jobs", () => {
+  it("holds the OIDC scope only in the tag, publish and image jobs, and write access to contents only in the tag and release jobs", () => {
     const jobs = [...workflow.matchAll(/\n {2}([a-z][a-z-]*):\n/g)].map((m) => m[1]!).filter((name) => workflow.indexOf(`\n  ${name}:\n`) > workflow.indexOf("\njobs:"));
     assert.ok(jobs.length >= 10, jobs.join(", "));
     for (const name of jobs) {
       // The keys themselves, not a comment that names them.
-      assert.equal(/^ +id-token: write/m.test(job(name)), ["tag", "publish"].includes(name), `id-token in ${name}`);
+      assert.equal(/^ +id-token: write/m.test(job(name)), ["tag", "publish", "image"].includes(name), `id-token in ${name}`);
       assert.equal(/^ +contents: write/m.test(job(name)), ["tag", "github-release"].includes(name), `contents: write in ${name}`);
     }
+  });
+});
+
+describe("the demo image job (#201)", () => {
+  const image = () => job("image");
+
+  it("pushes only in this repository, after the guard passed on its own signed tag and the package was published, never on a dry run", () => {
+    assert.match(image(), /needs: \[decide, guard, ci, supply-chain, pack, publish\]/);
+    assert.match(image(), /github\.repository == 'distronode-corporation\/district-assurance'/);
+    assert.match(image(), /needs\.decide\.outputs\.dry == 'false'/);
+    for (const need of ["guard", "ci", "supply-chain", "pack", "publish"]) assert.match(image(), new RegExp(`needs\\.${need}\\.result == 'success'`), need);
+    assert.doesNotMatch(job("dry-run"), /--push|docker login|packages: write/);
+  });
+
+  it("comes before the GitHub release, so a failed image leaves the tag to be resumed", () => {
+    assert.match(job("github-release"), /needs: \[pack, publish, image\]/);
+    assert.match(job("github-release"), /needs\.image\.result == 'success'/);
+  });
+
+  it("writes packages and attestations, never contents, and runs only pinned images and actions", () => {
+    const text = image();
+    assert.match(text, /^ +packages: write/m);
+    assert.match(text, /^ +attestations: write/m);
+    assert.doesNotMatch(text, /^ +contents: write/m);
+    assert.match(text, /BUILDKIT_IMAGE: moby\/buildkit:v[\d.]+@sha256:[0-9a-f]{64}\n/);
+    assert.match(text, /SBOM_SCANNER: docker\/buildkit-syft-scanner:[\d.]+@sha256:[0-9a-f]{64}\n/);
+    for (const [, ref] of text.matchAll(/uses: (\S+)/g)) assert.match(ref!, /@[0-9a-f]{40}$/, ref);
+    assert.match(text, /actions\/attest-build-provenance@[0-9a-f]{40} # v\d/);
+    assert.match(text, /push-to-registry: true/);
+    // The token goes in on standard input, never as an argument.
+    assert.match(text, /printf '%s' "\$GH_TOKEN" \| docker login ghcr\.io --username "\$ACTOR" --password-stdin/);
   });
 });
 

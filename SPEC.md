@@ -1305,7 +1305,9 @@ contact notice (`sweepAlerts` sends it), for one that still owes its receipt (a 
 after the call ended; `endCall` signs it), for one with a refund of its payment not yet final (in
 flight, with the provider's answer still on its way, which `refundPayment` resumes, or `pending` at
 the provider, which its update settles), for one with a payment link still open (one `endCall`
-could not close at the provider, which `endCall` closes when called again), for one with a filed record whose confirmed mark it could
+could not close at the provider, which `endCall` closes when called again), for one with a
+saved-card charge the end settled `unknown` whose request is still out (its sender has recorded
+nothing since, and the charge was reserved less than 24 hours ago: section 14), for one with a filed record whose confirmed mark it could
 not make (the call keeps the marks it owes in `marksOwed` until the record store has them), and for
 one whose outbox still holds entries after it tried to flush them (the ledger refused them): the record is kept, and `flushPending` keeps
 listing it, until they are appended, so no pending entry (a `consent.recorded` written while the
@@ -2390,9 +2392,13 @@ card number, else `declined`); a throw is
   `no_answer_recorded`, actor `system`) before `call.ended` and the receipt's head, and one
   answered meanwhile keeps its answer. An answer that arrives later is still
   recorded, as `paid` or `declined` with `late: true`; the receipt already signed is not changed.
-  `removeCall` does not wait for it: when the record is gone by then, the late answer is appended
-  to the ledger on its own, once per charge (event id `[workspaceId, callId, event, paymentId]`),
-  and `chargeSavedCard` returns it; a lost answer then throws `unknown_call`.
+  `removeCall` waits for it: while the sender has recorded nothing since the end, and for up to 24
+  hours after the charge was reserved, the record is kept (`precondition_failed`), so the late
+  answer is written with the record and, like any write, stays in its outbox until the ledger
+  takes it. A sender that has not answered in 24 hours is taken to have stopped and the record can
+  go; should its answer still come, it is appended to the ledger on its own, once per charge
+  (event id `[workspaceId, callId, event, paymentId]`), and `chargeSavedCard` returns it (a ledger
+  that fails that append fails the call; a lost answer then throws `unknown_call`).
 - The receipt lists each charge in `payments` with `method: "saved_card"` (section 12), its status
   as the end of the call left it. Refunds,
   disputes and monthly report totals cover payment links only; a saved-card charge is refunded by
@@ -2462,7 +2468,7 @@ Either refusal is a `TypeError` thrown before anything is sent. The engine's met
 Checkout's method types as Stripe answers them: `card` as `card`, `apple_pay` and `google_pay` as
 `card` (Checkout shows the wallets under it; Stripe refuses them as types), `link` as `link`, which
 Checkout takes only beside `card`, so a request offering Link alone is refused before anything is
-sent. On API version `2026-09-30.endive` (the default) the types go as
+sent. On API version `2026-11-18.endive` (the default) the types go as
 `allowed_payment_method_types`, since endive removed `payment_method_types` from the create; on
 `2025-03-31.basil`, kept in test mode only to replay the recorded runs, as `payment_method_types`.
 Stripe's `checkout.session.completed` for a connect payment comes to the Connect endpoint, names the
@@ -3608,7 +3614,7 @@ nothing here stores, logs or reads the environment.
 secret (`sk_`) or restricted (`rk_`) key of that mode followed by 8 to 255 letters and digits; a key
 of the other mode, a publishable key, a webhook secret, a short key, one with whitespace and anything
 that is not a string throw `StripeKeyRefused` with a fixed message that never quotes the value.
-`STRIPE_API_VERSION` is `2026-09-30.endive`; `STRIPE_BASIL_API_VERSION` (`2025-03-31.basil`) is
+`STRIPE_API_VERSION` is `2026-11-18.endive`; `STRIPE_BASIL_API_VERSION` (`2025-03-31.basil`) is
 accepted in test mode only (`checkedApiVersion`), and any other version is refused.
 
 **The client.** `StripeClientLike` is exactly the calls the adapters make: Checkout Sessions

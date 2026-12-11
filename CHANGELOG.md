@@ -59,6 +59,20 @@ not bring one.
   entries. `FakeSavedCards` in `district-assurance/testing` stands in for a
   real adapter in tests.
 
+- **Durable stores for the reference server, opt-in.** `STORE_DIR` gives `npm run ui` and
+  `npm run serve` a directory that keeps the ledger, the subjects and the confirmed records across
+  a restart, in SQLite. At start the server checks that the directory is an absolute path that
+  exists, owner-only, writable and on a filesystem with hard links, and stops with the reason if
+  not, so a `STORE_DIR` on a read-only filesystem fails at once rather than at the first write. The
+  checks cannot tell whether the storage outlives the container: give it a persistent volume. The
+  image has an empty owner-only `/data` to mount one on (#203).
+
+- **A published demo image.** Each release now builds the reference server's image from the
+  tagged commit and pushes it to `ghcr.io/distronode-corporation/district-assurance-demo:X.Y.Z`,
+  with BuildKit's SBOM and provenance in it and a Sigstore-signed provenance attestation on its
+  digest, so a host can pull a pinned digest and check it with `gh attestation verify`. A dry
+  run builds the image and pushes nothing (#201).
+
 ### Changed
 
 - **The demo UI also answers the address a connection arrived on.** With its port, the IP address
@@ -69,13 +83,28 @@ not bring one.
   made at each start under the same key id, so a restart invalidates earlier receipts (#202).
 - **`npm run demo:e2e` is local-only, and the docs say why.** It needs a Stripe test secret key,
   which never goes on a public host, so it has no hosted or container path (#209).
+- **A late saved-card answer survives a failing ledger for a day.** When the end of the call
+  settled a charge `unknown` and its answer is still on its way, `removeCall` keeps the record (for
+  up to a day after the charge was reserved), so the late answer is written with the record and
+  stays in its outbox until `flushLedger` or `flushPending` appends it. Before, a host that removed
+  the record meanwhile could lose the answer if the ledger then failed. An answer more than a day
+  late, after the record was removed, is still appended on its own, with no outbox: a ledger that
+  fails that append fails `chargeSavedCard`, and the answer is kept only by the provider (#212).
+- **The proxy settings, checked behind nginx and Caddy.** The reference server's README records
+  what each `TRUST_PROXY_*` setting counted behind nginx and Caddy, with a forged
+  `X-Forwarded-For`, and recommends `TRUST_PROXY_ADDRESSES` behind a proxy you run, since a hop
+  count lets a client that reaches the port directly choose its own rate-limit window (#206).
 - **The `chargeSavedCard` stub is gone from the pay exports.** It only ever threw
   `NotImplementedError`; the working entry point is the engine's `chargeSavedCard`. A placeholder
   is outside the 1.0 promise (ADR-39), so removing it is not a breaking change.
-- **Stripe updates wait for a deliberate move.** Dependabot's routine version updates no longer
-  propose stripe minor or major releases, because stripe 23.2.0 pins a newer Stripe API version
-  than the one this package uses. A security update can still propose one. The move to that
-  version will be made by hand, with a Stripe test-mode proof (#217, #218).
+- **Stripe API version `2026-11-18.endive`.** The package's Stripe adapters
+  (`district-assurance/stripe`) now send `2026-11-18.endive` (was `2026-09-30.endive`), the
+  version stripe 23.2.0 pins; an explicit `apiVersion` of `2026-09-30.endive` is now refused, as a
+  version move may do in a minor release (README.md, "What 1.0 promises"). The reference server's
+  Identity adapter keeps the basil version its recorded run was made on. Stripe's later endive
+  versions are additive only, and the package's Stripe path (Connect onboarding, Checkout on a
+  connected account, expiry and webhook verification) was run against Stripe test mode on the new
+  version before the move. Dependabot proposes stripe updates again (#217, #218).
 - **Development tooling moved off three advisories.** The lockfile now resolves cross-spawn
   7.1.2, minimatch 11.0.10 and glob 14.0.6 under c8, clearing GHSA-ghv9-86vm-4v8m,
   GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f, GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4,

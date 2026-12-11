@@ -1702,16 +1702,69 @@ describe("Engine pay: saved-card charges (PAY-4)", () => {
     ]);
   });
 
-  it("writes a late answer to the ledger even after the ended call's record was removed, and loses nothing else", async () => {
+  it("keeps the ended call's record while a charge may still answer, so a late answer a failing ledger refuses stays pending (#212)", async () => {
+    for (const late of ["charged", "declined", "lost"] as const) {
+      let t!: TestEngine;
+      let down = false;
+      t = charging({
+        savedCards: {
+          capabilities: { modes: ["platform"] },
+          charge: async (input) => {
+            // The answer is slow: the call ends with the charge unknown, and the host tries to remove its record.
+            t.clock.advance(60_000);
+            await t.engine.endCall(input.callId);
+            await assert.rejects(t.engine.removeCall(input.callId), rejects("precondition_failed", /may still answer/));
+            t.clock.advance(24 * 60 * 60_000 - 60_001);
+            await assert.rejects(t.engine.removeCall(input.callId), rejects("precondition_failed", /may still answer/), "kept until a day after the charge was reserved");
+            down = true;
+            if (late === "lost") throw new Error("timeout");
+            return late === "charged" ? { outcome: "charged", providerRef: "pi_late" } : { outcome: "declined", reason: "expired_card" };
+          },
+        },
+      });
+      const append = t.ledger.append.bind(t.ledger);
+      t.ledger.append = async (...args: Parameters<typeof append>) => {
+        if (down) throw new Error("ledger down");
+        return append(...args);
+      };
+      const callId = await callAt(t, 2);
+      await confirmAmount(t.engine, callId, request);
+      if (late === "lost") {
+        // Nothing to append: the sender is done, and the record can go.
+        assert.deepEqual(await t.engine.chargeSavedCard(callId, request), { paymentId: "pay_1", status: "unknown" });
+        assert.deepEqual(await t.engine.removeCall(callId), { removed: true });
+        assert.equal((await events(t)).at(-1)![0], "payment.card_unknown");
+        continue;
+      }
+      await assert.rejects(t.engine.chargeSavedCard(callId, request), /ledger down/);
+      // The answer is on the record, in its outbox: the record is kept until the ledger has it.
+      await assert.rejects(t.engine.removeCall(callId), rejects("precondition_failed", /not yet on the ledger/));
+      assert.equal((await events(t)).at(-1)![0], "payment.card_unknown", "the ledger refused it");
+      down = false;
+      await t.engine.flushLedger(callId);
+      const entry = (await t.ledger.list()).at(-1)!;
+      assert.deepEqual(
+        [entry.callId, entry.event, entry.actor, entry.detail],
+        late === "charged"
+          ? [callId, "payment.card_charged", "code", { paymentId: "pay_1", providerRef: "pi_late", amountMinor: 15000, currency: "cad", mode: "platform", late: true }]
+          : [callId, "payment.card_declined", "code", { paymentId: "pay_1", reason: "expired_card", late: true }],
+      );
+      assert.deepEqual(await t.engine.removeCall(callId), { removed: true });
+      assert.equal(verifyChain(await t.ledger.list()).ok, true);
+    }
+  });
+
+  it("lets the record go once a charge's answer is a day overdue, and still writes an answer that comes after that", async () => {
     for (const late of ["charged", "declined", "lost"] as const) {
       let t!: TestEngine;
       t = charging({
         savedCards: {
           capabilities: { modes: ["platform"] },
           charge: async (input) => {
-            // The answer is slow: the call ends with the charge unknown, and the host removes its record.
             t.clock.advance(60_000);
             await t.engine.endCall(input.callId);
+            // A sender silent for a day is taken to have stopped.
+            t.clock.advance(24 * 60 * 60_000 - 60_000);
             assert.deepEqual(await t.engine.removeCall(input.callId), { removed: true });
             if (late === "lost") throw new Error("timeout");
             return late === "charged" ? { outcome: "charged", providerRef: "pi_late" } : { outcome: "declined", reason: "expired_card" };

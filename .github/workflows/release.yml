@@ -41,14 +41,18 @@ name: Release
 #                 Sigstore, keeps the release files, and publishes that tarball. A rerun after npm
 #                 accepted it publishes nothing again when the registry serves the very same
 #                 bytes, and fails when it serves other bytes under the version.
-#   github-release  after publish: a GitHub release on the tag with the tarball, the SBOM and
+#   image         after publish: the reference server's demo image (#201), built from the tagged
+#                 commit and pushed to ghcr.io as `district-assurance-demo:<version>`, with
+#                 BuildKit's SBOM and provenance in its index and a signed SLSA provenance
+#                 attestation on its digest. Its package on ghcr.io is made public once, by hand.
+#   github-release  after the image: a GitHub release on the tag with the tarball, the SBOM and
 #                 the attestation's Sigstore bundle attached. Its notes are the version's
 #                 CHANGELOG.md section and a link to it (the link alone when the section is over
 #                 20 KB), then the files (scripts/release-notes.mjs).
 #   dry-run       a manual run with `dry_run` ticked: no tag, no signature, and the same
 #                 rebuild, comparison and SBOM check, and `npm publish --dry-run` (skipped for a
-#                 package.json with `"private": true`). Only the tag and publish jobs may ask for
-#                 an OIDC token.
+#                 package.json with `"private": true`), and the demo image built, not pushed. Only
+#                 the tag, publish and image jobs may ask for an OIDC token.
 # And beside them, needed by nothing:
 #   bench         the benchmarks of the previous release and of this one, one after the other on
 #                 the same runner, and a case more than 20% slower reported in the run summary
@@ -737,8 +741,8 @@ jobs:
   # The tag's GitHub release, with what was published and signed. A separate job so that
   # `contents: write` and `id-token: write` are never held together.
   github-release:
-    needs: [pack, publish]
-    if: ${{ always() && needs.publish.result == 'success' && needs.pack.result == 'success' }}
+    needs: [pack, publish, image]
+    if: ${{ always() && needs.publish.result == 'success' && needs.pack.result == 'success' && needs.image.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -810,6 +814,89 @@ jobs:
             echo "::error::GitHub could not be asked whether v$VERSION has a release."
             exit 1
           fi
+
+  # The reference server's demo image (#201): built from the tagged commit, pushed to the GitHub
+  # Container Registry as ghcr.io/<owner>/district-assurance-demo:<version>, with BuildKit's SBOM
+  # and provenance in the image index, and a signed SLSA provenance attestation on its digest
+  # (Sigstore, keyless, under this workflow's identity), which `gh attestation verify` checks.
+  # After publish, so an image exists only for a published version; before github-release, so a
+  # run whose image failed leaves the tag without its release and the next run resumes (pushing
+  # the version's tag again). It never holds `contents: write`.
+  image:
+    needs: [decide, guard, ci, supply-chain, pack, publish]
+    if: >-
+      ${{ always() && github.repository == 'distronode-corporation/district-assurance' &&
+        needs.decide.outputs.dry == 'false' && needs.guard.result == 'success' &&
+        needs.ci.result == 'success' && needs.supply-chain.result == 'success' &&
+        needs.pack.result == 'success' && needs.publish.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      # Pushes the image and its attestation to ghcr.io.
+      packages: write
+      # The provenance attestation's signing certificate. Its steps run the pinned builder and
+      # scanner images below, the base image the Dockerfile pins by digest, and one pinned action.
+      id-token: write
+      # Stores the attestation in this repository, where `gh attestation verify` finds it.
+      attestations: write
+    env:
+      VERSION: ${{ needs.pack.outputs.version }}
+      # BuildKit and its SBOM scanner, pinned by digest. Move each with a release at least 14 days old.
+      BUILDKIT_IMAGE: moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+      SBOM_SCANNER: docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
+    steps:
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The commit the guard checked the signed tag against, built as the Dockerfile says (its
+      # base image pinned by digest). The digest pushed is the image index's, which a host pins.
+      - name: Build and push the demo image
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}-demo"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
+          docker buildx create --name release --driver docker-container --driver-opt "image=$BUILDKIT_IMAGE" --use
+          docker buildx build \
+            --file examples/reference-server/Dockerfile \
+            --tag "$image:$VERSION" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.licenses=Apache-2.0" \
+            --provenance=mode=max \
+            --sbom="generator=$SBOM_SCANNER" \
+            --metadata-file "$RUNNER_TEMP/image.json" \
+            --push .
+          digest="$(node -p 'require(process.argv[1])["containerimage.digest"]' "$RUNNER_TEMP/image.json")"
+          if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::The build named no image digest."
+            exit 1
+          fi
+          {
+            echo "name=$image"
+            echo "digest=$digest"
+          } >> "$GITHUB_OUTPUT"
+          echo "Demo image: \`$image:$VERSION\`, digest \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
+      - name: Provenance attestation
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.build.outputs.name }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+          # No organization storage record: it would need `artifact-metadata: write`, and the
+          # attestation alone is what `gh attestation verify` checks.
+          create-storage-record: false
+      - name: Log out of ghcr.io
+        if: always()
+        run: docker logout ghcr.io
 
   dry-run:
     needs: [decide, ci, supply-chain, pack]
@@ -923,6 +1010,12 @@ jobs:
           case "$VERSION" in *-*) tag=next ;; esac
           npm publish "$RUNNER_TEMP/release/$FILE" --dry-run --access public --tag "$tag" --ignore-scripts
           echo "Dry run: $FILE was not published." >> "$GITHUB_STEP_SUMMARY"
+      # The image job's build, on the runner's own Docker, kept on the runner: nothing is pushed.
+      - name: Build the demo image (not pushed)
+        run: |
+          set -euo pipefail
+          docker build --file examples/reference-server/Dockerfile --tag district-assurance-demo:dry-run .
+          echo "Dry run: the demo image was built and not pushed." >> "$GITHUB_STEP_SUMMARY"
 
   # The engine's costs against the previous release's (SRV-10). Both releases are measured here,
   # one after the other on this one runner, so the two runs share a runner type, a machine and a

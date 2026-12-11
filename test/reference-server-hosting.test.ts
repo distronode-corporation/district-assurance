@@ -380,7 +380,7 @@ describe("npm run ui and npm run serve, hosted (#195)", () => {
 /** The environment without any hosting setting the test runner happens to have. */
 function clean(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const out = { ...env };
-  for (const name of ["HOST", "PORT", "PUBLIC_ORIGINS", "TRUST_PROXY_ADDRESSES", "TRUST_PROXY_HOPS"]) delete out[name];
+  for (const name of ["HOST", "PORT", "PUBLIC_ORIGINS", "TRUST_PROXY_ADDRESSES", "TRUST_PROXY_HOPS", "STORE_DIR"]) delete out[name];
   return out;
 }
 

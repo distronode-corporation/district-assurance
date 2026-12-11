@@ -10,6 +10,8 @@
 //   HOST                              the bind address, default 127.0.0.1 (hosting.ts)
 //   TRUST_PROXY_ADDRESSES, TRUST_PROXY_HOPS
 //                                     whose X-Forwarded-For the rate limit believes; off by default
+//   STORE_DIR                         an owner-only directory that keeps the ledger, subjects and
+//                                     records across a restart (SQLite); unset, they live in memory
 //   STRIPE_IDENTITY_KEY               a restricted test-mode key (rk_test_...) that can write Identity
 //                                     VerificationSessions; turns on Stripe Identity and the trial call
 //   STRIPE_IDENTITY_WEBHOOK_SECRET    the signing secret of your Identity webhook endpoint
@@ -31,11 +33,13 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 
-import { systemClock, type Clock, type IdGenerator, type MessagePurpose, type MessageSender } from "../../../src/index.ts";
+import { randomIds, systemClock, type Clock, type IdGenerator, type MessagePurpose, type MessageSender } from "../../../src/index.ts";
 import { TEST_KNOWLEDGE_KEY, createTestEngine, testSubject, type TestEngine, type TestEngineOptions } from "../../../src/testing/index.ts";
 
 import { createReferenceServer, logJsonLines, type JsonLinesLog, type RequestLog } from "./app.ts";
 import { hostingFromEnv, selfBase, type TrustProxy } from "./hosting.ts";
+import type { DemoStores } from "./script.ts";
+import { openStoreDirectory } from "./sqlite-stores.ts";
 import { StripeIdentityProvider, type StripeAdapterOptions } from "./stripe-adapters.ts";
 
 const TRIAL_ACCOUNT = "12345678";
@@ -76,6 +80,12 @@ export interface ServeOptions {
   log?: (entry: RequestLog) => void;
   /** Whose `X-Forwarded-For` the rate limit believes (hosting.ts). Default: nobody's. */
   trustProxy?: TrustProxy;
+  /**
+   * Durable stores in place of the memory ones (`STORE_DIR`, `openStoreDirectory`). With them the
+   * default ids are random: the ledger outlives the process, and a restarted `call_1` would
+   * collide with the last one's entries.
+   */
+  stores?: DemoStores;
 }
 
 export interface Serve {
@@ -122,7 +132,15 @@ export function createServe(options: ServeOptions): Serve {
     };
   }
   const clock = options.clock ?? systemClock;
-  const t = createTestEngine({ clock, ...(options.ids === undefined ? {} : { ids: options.ids }), ...trial });
+  const stores = options.stores;
+  const ids = options.ids ?? (stores === undefined ? undefined : randomIds);
+  const t = createTestEngine({
+    clock,
+    ...(ids === undefined ? {} : { ids }),
+    ...trial,
+    adapters: { ...trial.adapters, ...(stores === undefined ? {} : { records: stores.records, ledger: stores.ledger }) },
+  });
+  const records = stores?.records ?? t.records;
   const server = createReferenceServer({
     engine: t.engine,
     clock,
@@ -131,7 +149,7 @@ export function createServe(options: ServeOptions): Serve {
     ...(options.trustProxy === undefined ? {} : { trustProxy: options.trustProxy }),
   });
   const startTrialCall = async () => {
-    t.records.putSubject("ws_test", testSubject(TEST_KNOWLEDGE_KEY, { accountNumber: TRIAL_ACCOUNT, phoneOnFile: TRIAL_PHONE, knowledge: { dob: TRIAL_DOB } }));
+    records.putSubject("ws_test", testSubject(TEST_KNOWLEDGE_KEY, { accountNumber: TRIAL_ACCOUNT, phoneOnFile: TRIAL_PHONE, knowledge: { dob: TRIAL_DOB } }));
     const { callId } = await t.engine.startCall({ locale: "en" });
     await t.engine.beginVerification(callId, { accountNumber: TRIAL_ACCOUNT });
     await t.engine.openSensitive(callId, "keypad");
@@ -162,9 +180,15 @@ if (isProgram(process.argv[1], import.meta.url)) {
   guardLogStream(process.stdout, logJsonLines);
   const hosting = hostingFromEnv(process.env);
   for (const warning of hosting.warnings) console.warn(warning);
-  const { server, startTrialCall } = createServe({ env: process.env, ...(hosting.trustProxy === undefined ? {} : { trustProxy: hosting.trustProxy }) });
+  const stores = hosting.storeDir === undefined ? undefined : openStoreDirectory(hosting.storeDir);
+  const { server, startTrialCall } = createServe({
+    env: process.env,
+    ...(hosting.trustProxy === undefined ? {} : { trustProxy: hosting.trustProxy }),
+    ...(stores === undefined ? {} : { stores }),
+  });
   server.listen(hosting.port, hosting.host, () => {
-    console.log(`reference server on ${selfBase(server.address() as AddressInfo)} (fake adapters${startTrialCall === null ? "" : " but Stripe Identity"})`);
+    const kept = hosting.storeDir === undefined ? "" : `; ledger and records kept in ${hosting.storeDir}`;
+    console.log(`reference server on ${selfBase(server.address() as AddressInfo)} (fake adapters${startTrialCall === null ? "" : " but Stripe Identity"}${kept})`);
     startTrialCall?.().then(
       ({ callId, sessionId }) => console.log(`trial call ${callId}: Stripe Identity check ${sessionId} created, waiting for its webhook`),
       (error: unknown) => console.error(`trial call failed: ${error instanceof Error ? error.message : "unknown error"}`),

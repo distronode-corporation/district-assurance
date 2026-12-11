@@ -172,6 +172,29 @@ signed. The tag's GitHub release has the same tarball (with its SHA-256), the SB
 attestation's Sigstore bundle; `--bundle district-assurance-X.Y.Z.tgz.sbom.sigstore.json` checks
 against that bundle instead of looking the attestation up.
 
+The reference server's demo image: from the first release after 1.0.0, the same workflow builds
+`examples/reference-server/Dockerfile` from the tagged commit and pushes it to
+`ghcr.io/distronode-corporation/district-assurance-demo:X.Y.Z`, with a Sigstore-signed SLSA
+provenance attestation on its digest. Pull it by digest, and check the attestation first.
+`<digest>` is the whole `sha256:...` value, from the release run's summary or `docker buildx
+imagetools inspect` of the tag; `<commit>` is the commit the verified tag `vX.Y.Z` names (`git
+rev-parse vX.Y.Z^{commit}`), so an image built from any other release is refused:
+
+```sh
+gh attestation verify oci://ghcr.io/distronode-corporation/district-assurance-demo@<digest> \
+  --repo distronode-corporation/district-assurance \
+  --signer-workflow distronode-corporation/district-assurance/.github/workflows/release.yml \
+  --source-ref refs/heads/main \
+  --source-digest <commit>
+docker pull ghcr.io/distronode-corporation/district-assurance-demo@<digest>
+```
+
+The image's package on ghcr.io is made public once, by hand, after the first release pushes it;
+until then pulling it needs a GitHub login with access to it.
+
+It is the demo (fake adapters, made-up records), not hardened for production; the reference
+server's README has its settings.
+
 ### Uninstall
 
 ```sh
@@ -437,8 +460,9 @@ version and dates its `## [X.Y.Z] - YYYY-MM-DD` section in CHANGELOG.md. When it
    own GitHub OIDC identity, with the signature and its transparency log entry in the tag. There
    is no long-lived signing key. It verifies the signature, pushes the tag, fetches it back and
    verifies it again; nothing is built from a tag that fails.
-3. It builds, checks and publishes to npm with provenance, signs an SBOM attestation, and makes
-   the tag's GitHub release with the tarball, the SBOM and the attestation's bundle.
+3. It builds, checks and publishes to npm with provenance, signs an SBOM attestation, pushes the
+   reference server's demo image to ghcr.io with a signed provenance attestation, and makes the
+   tag's GitHub release with the tarball, the SBOM and the attestation's bundle.
 
 Anyone with write access to this repository can create a `v*` tag, but only a version under a
 tag that this workflow made and signed, running on main, is ever published: the release checks

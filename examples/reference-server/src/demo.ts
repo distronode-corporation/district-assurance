@@ -83,7 +83,7 @@ export async function runDemo(print = true): Promise<DemoResult> {
     const connect = await play(SCRIPTS["deposit-connect"]);
     await play(SCRIPTS.entry);
     await play(CALLBACK_SCRIPT);
-    const chain = verifyChain(await world.t.ledger.list());
+    const chain = verifyChain(await world.ledger.list());
     say("prove: audit ledger (all calls)", chain.ok ? `${chain.head.seq} entries, hash chain intact` : "BROKEN");
     if (!allOk || !pageOk || !valid || !tamperedFails || !chain.ok) throw new Error("the demo's checks failed");
     return { checksOk: allOk, ownerReceipt: owner.receipt, receipt, tamperedFails, chainOk: chain.ok, connectReceipt: connect.receipt!, doorOpened: [...world.doorsOpened] };

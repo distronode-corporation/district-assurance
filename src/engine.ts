@@ -1981,7 +1981,8 @@ export class Engine {
    * lost with the record. Refused too while the call owes a notification, a confirmed mark or its
    * receipt (a signing that failed after the call ended: endCall completes it), while a payment
    * link is still open (one endCall could not close), and while a refund of its payment is not yet
-   * final (in flight, or pending at the provider). A succeeded refund that
+   * final (in flight, or pending at the provider), and while a saved-card charge the end settled
+   * unknown may still answer (`paylink.chargeAnswerDue`, up to a day). A succeeded refund that
    * later fails is recorded only while the record is kept: the host's retention decides. Removes only the version it checked: a write that lands first is read
    * again, up to three times (`conflict` after that). A host removes call records only through
    * this, never in its store directly. Needs a session store with `remove`.
@@ -2017,6 +2018,11 @@ export class Engine {
       // (its update, applyRefundOutcome, settles it). Removing the record would lose either.
       if (((record.modules[paylink.PAYLINK] as unknown as paylink.PaylinkSlice | undefined)?.payments ?? []).some((p) => (p.refunds ?? []).some((r) => r.status === "requested" || r.status === "pending"))) {
         throw new EngineError("precondition_failed", "a refund of the call's payment is not yet final; it is kept until the provider's answer is recorded, then remove the record");
+      }
+      // A saved-card charge the end settled unknown may still answer: kept, so the answer is written
+      // through the outbox, never by a lone append a failing ledger would lose (#212).
+      if (paylink.chargeAnswerDue(this.#rt, record)) {
+        throw new EngineError("precondition_failed", "a saved-card charge of the call may still answer; it is kept until the answer is recorded, then remove the record");
       }
       // A link endCall could not close (the provider failed) is still payable: its outcome, and the
       // close that endCall or cancelPaymentLink retries, need the record.

@@ -1227,6 +1227,11 @@ export async function expirePaymentLinks(rt: EngineRuntime, callId: string): Pro
 
 /** How long the end of a call waits for a saved-card charge's answer before it settles it unknown. */
 const CHARGE_LEASE_MS = 60_000;
+/**
+ * How long after a charge was reserved the ended call's record is kept for an answer still on its
+ * way (`chargeAnswerDue`): a sender that has not answered by then is taken to have stopped.
+ */
+const CHARGE_ANSWER_WAIT_MS = 24 * 60 * 60_000;
 
 const CHARGE_UNSETTLED = "a saved-card charge on this call has no known outcome, so no other payment is taken on this call; settle it with the provider";
 
@@ -1307,6 +1312,7 @@ export async function chargeSavedCard(rt: EngineRuntime, callId: string, given: 
       // Only this process sends the charge, so it is still waiting, or settled unknown by the end of
       // the call (flagged late): either way nothing was sent.
       const late = c.status === "unknown" ? { late: true } : {};
+      delete c.answerDue;
       c.status = "not_sent";
       c.settledAt = rt.now();
       draft.emit("payment.card_not_sent", "code", { paymentId: c.paymentId, reason: "lease_lapsed", ...late });
@@ -1347,6 +1353,8 @@ export async function chargeSavedCard(rt: EngineRuntime, callId: string, given: 
       const c = draft.slice<PaylinkSlice>(PAYLINK).charges!.find((x) => x.paymentId === charge.paymentId)!;
       // Only this process sends the charge, so it is still `charging`, or `unknown` when the call
       // ended first (`settleChargesAtEnd`): an answer that comes after that is recorded, flagged late.
+      // Whatever came back, the sender is done, so the record need not wait for it any more.
+      delete c.answerDue;
       if (settled === null) {
         if (c.status === "charging") {
           c.status = "unknown";
@@ -1363,9 +1371,10 @@ export async function chargeSavedCard(rt: EngineRuntime, callId: string, given: 
       return { paymentId: c.paymentId, status: c.status as SavedCardChargeAnswer["status"] };
     });
   } catch (error) {
-    // The host removed the ended call's record while this answer was on its way (the end had settled
-    // the charge unknown, so removeCall allowed it): the answer still reaches the ledger, flagged
-    // late, once per charge, and the host gets it. A lost answer adds nothing to `unknown`.
+    // The host removed the ended call's record while this answer was on its way, which removeCall
+    // allows only once the answer is a day overdue (`chargeAnswerDue`): the answer still reaches the
+    // ledger, flagged late, once per charge, and the host gets it. A lost answer adds nothing to
+    // `unknown`. This append has no outbox, so a ledger that fails it fails the call here.
     if (settled === null || !(error instanceof EngineError && error.code === "unknown_call")) throw error;
     await rt.append({
       eventId: JSON.stringify([rt.workspaceId, callId, settled.event, charge.paymentId]),
@@ -1412,8 +1421,21 @@ export function settleChargesAtEnd(rt: EngineRuntime, draft: CallDraft): void {
     if (now - Date.parse(c.requestedAt) < CHARGE_LEASE_MS) throw new EngineError("precondition_failed", "a saved card is being charged on this call; end the call once it answers");
     c.status = "unknown";
     c.settledAt = rt.now();
+    c.answerDue = true;
     draft.emit("payment.card_unknown", "system", { paymentId: c.paymentId, reason: "no_answer_recorded" });
   }
+}
+
+/**
+ * Whether an ended call's record is still kept for a saved-card answer on its way: a charge the end
+ * settled `unknown` whose sender has not recorded what came back, reserved less than a day ago.
+ * While it is, `removeCall` is refused, so the late answer is written with the record, through its
+ * outbox, and a ledger that fails it leaves it pending for `flushLedger`.
+ */
+export function chargeAnswerDue(rt: EngineRuntime, record: CallRecord): boolean {
+  const now = rt.clock.now().getTime();
+  const slice = record.modules[PAYLINK] as unknown as PaylinkSlice | undefined;
+  return (slice?.charges ?? []).some((c) => c.answerDue === true && now - Date.parse(c.requestedAt) < CHARGE_ANSWER_WAIT_MS);
 }
 
 /** The key instruction after each channel's wording in the channel prompt, in every supported locale (SPEC.md section 16). */

@@ -16,8 +16,8 @@
 // IMMEDIATE), so several processes on one file also keep one chain; a process waits up to the busy
 // timeout for another's lock, blocking its event loop meanwhile. Fine for a reference server, not
 // tuned for production.
-import { closeSync, linkSync, lstatSync, mkdtempSync, openSync, readdirSync, realpathSync, rmSync, rmdirSync, statSync, type Stats } from "node:fs";
-import { dirname, join } from "node:path";
+import { accessSync, closeSync, constants, linkSync, lstatSync, mkdtempSync, openSync, readdirSync, realpathSync, rmSync, rmdirSync, statSync, type Stats } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { GENESIS_HASH, chainEntry, type AuditEntry, type AuditInput, type AuditLedger, type IntakeRecord, type RecordStore, type SubjectRecord } from "../../../src/index.ts";
@@ -546,5 +546,59 @@ export function openSqliteStores(path: string): { records: SqliteRecordStore; le
   } catch (error) {
     db.close();
     throw error;
+  }
+}
+
+/** The database file a store directory holds (`openStoreDirectory`). */
+export const STORE_FILE = "district-assurance.db";
+
+/** Options for {@link openStoreDirectory}. */
+export type StoreDirectoryOptions = {
+  /** In place of `fs.linkSync` for the hard-link check: a seam for a test of the refusal. A host leaves it out. */
+  link?: (existingPath: string, newPath: string) => void;
+};
+
+/**
+ * Opens both stores in a durable store directory (`STORE_DIR` for `npm run ui` and `npm run
+ * serve`), once the directory is shown to meet what the stores need, each with its own clear
+ * error: an absolute path to a directory that exists, owned by the server's user and owner-only
+ * (no access for group or others: chmod 700), that the server can write, on a filesystem that
+ * supports hard links (a new database file is linked into place, `openSqliteDatabase`). A
+ * read-only container filesystem fails here, at startup, not at the first write. Whether the
+ * storage outlives the container cannot be checked: the operator gives it a persistent volume. The
+ * database is `district-assurance.db` in the directory; `openSqliteDatabase` then checks the
+ * directory's ancestors and the file itself.
+ */
+export function openStoreDirectory(directory: string, options: StoreDirectoryOptions = {}): { records: SqliteRecordStore; ledger: SqliteAuditLedger; close(): void } {
+  if (process.platform === "win32") throw new Error("STORE_DIR: the file-backed stores are POSIX only (an owner-only mode sets no ACL on Windows); leave STORE_DIR unset");
+  if (!isAbsolute(directory)) throw new Error(`STORE_DIR must be an absolute path, not ${JSON.stringify(directory)}`);
+  const info = lstatIfExists(directory);
+  if (info === undefined) throw new Error(`STORE_DIR: ${directory} does not exist; create it, owner-only (mkdir -m 700), first`);
+  const real = realpathSync.native(directory);
+  const target = statSync(real);
+  if (!target.isDirectory()) throw new Error(`STORE_DIR: ${directory} is not a directory`);
+  if ((target.mode & 0o077) !== 0) throw new Error(`STORE_DIR: ${real} is open to group or others; make it owner-only (chmod 700) first`);
+  try {
+    accessSync(real, constants.W_OK | constants.X_OK);
+  } catch {
+    throw new Error(`STORE_DIR: ${real} is not writable and searchable by the server (a read-only filesystem, or no x bit?); give it a writable directory (chmod 700)`);
+  }
+  probeHardLinks(real, options.link ?? linkSync);
+  return openSqliteStores(join(real, STORE_FILE));
+}
+
+/** Links a file to a second name in a private directory in `directory`, and removes both: refuses a filesystem without hard links. */
+function probeHardLinks(directory: string, link: (existingPath: string, newPath: string) => void): void {
+  const probe = mkdtempSync(join(directory, ".sqlite-probe-"));
+  try {
+    const file = join(probe, "file");
+    closeSync(openSync(file, "wx", 0o600));
+    try {
+      link(file, join(probe, "link"));
+    } catch (error) {
+      throw new Error(`STORE_DIR: ${directory} is on a filesystem without hard links (${(error as NodeJS.ErrnoException).code ?? "error"}), which the stores need to create their file safely; use another directory`);
+    }
+  } finally {
+    rmSync(probe, { recursive: true, force: true });
   }
 }
