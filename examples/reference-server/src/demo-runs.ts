@@ -5,7 +5,12 @@
 // The browser UI's side of the demo: runs of script.ts, one step per request, and what each run
 // looks like after it (the call's session state, its flow position, its ledger entries). A run
 // can only replay its script; nothing a browser sends reaches the engine except the flow's name.
-import { randomUUID } from "node:crypto";
+//
+// Each run is the visitor's who started it (#205): starting one answers, once, a run key, and the
+// run is read or stepped only with that key, so knowing a run's id is not enough. Only the key's
+// hash is kept. Each visitor (the caller the rate limit counts) holds a few runs at most, beside
+// the shared pool, so one visitor starting runs replaces their own older ones, not other visitors'.
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 
 import { EngineError, verifyChain, type AuditEntry, type FlowPosition, type SessionState } from "../../../src/index.ts";
 import { SCRIPTS, type DemoWorld, type ScriptRun, type Scripts } from "./script.ts";
@@ -42,10 +47,23 @@ export interface RunView extends FlowView {
   receiptLink: string | null;
 }
 
+/** What starting a run answers: the run, and its key, which is never shown again. */
+export interface StartedRun extends RunView {
+  /** Sent back in the `x-run-key` header to read or step the run. */
+  runKey: string;
+}
+
+/** The longest run key a request may send; longer is refused unread. */
+const MAX_RUN_KEY_LENGTH = 64;
+
 export type RunAnswer = { ok: true; view: RunView } | { ok: false; status: 404 | 409; error: "not_found" | "busy" | "done" };
 
 interface Run {
   runId: string;
+  /** SHA-256 of the run key. */
+  keyHash: Buffer;
+  /** Who started it: the caller the per-visitor cap counts. */
+  visitor: string;
   flow: string;
   call: ScriptRun;
   results: StepResult[];
@@ -58,14 +76,20 @@ interface Run {
 export class DemoRuns {
   readonly #world: DemoWorld;
   readonly #max: number;
+  readonly #maxPerVisitor: number;
   readonly #scripts: Scripts;
   readonly #runs = new Map<string, Run>();
 
-  /** Keeps the newest `maxRuns` runs (default 20); an older run's id answers 404. `scripts` defaults to the demo's four flows. */
-  constructor(world: DemoWorld, maxRuns = 20, scripts: Scripts = SCRIPTS) {
+  /**
+   * Keeps the newest `maxRuns` runs (default 20), and each visitor's newest `maxPerVisitor` (default
+   * 3); an older run answers 404. `scripts` defaults to the demo's four flows.
+   */
+  constructor(world: DemoWorld, maxRuns = 20, scripts: Scripts = SCRIPTS, maxPerVisitor = 3) {
+    if (!Number.isSafeInteger(maxPerVisitor) || maxPerVisitor < 1) throw new RangeError("maxPerVisitor must be a whole number from 1");
     this.#world = world;
     this.#max = maxRuns;
     this.#scripts = scripts;
+    this.#maxPerVisitor = maxPerVisitor;
   }
 
   /** Whether `flow` is one of these runs' scripts. */
@@ -79,24 +103,46 @@ export class DemoRuns {
       .map((flow) => this.#describe(flow));
   }
 
-  async start(flow: string): Promise<RunView> {
-    const run: Run = { runId: `run_${randomUUID()}`, flow, call: { callId: "", linkId: "", receipt: null, receiptToken: null }, results: [], busy: false, failed: false, turn: Promise.resolve() };
+  /**
+   * Starts a run of `flow` for `visitor`, the caller the server counts, replacing that visitor's
+   * oldest run once they hold `maxPerVisitor`, then the oldest of all once there are `maxRuns`.
+   */
+  async start(flow: string, visitor: string): Promise<StartedRun> {
+    const runKey = randomBytes(32).toString("base64url");
+    const run: Run = {
+      runId: `run_${randomUUID()}`,
+      keyHash: keyHash(runKey),
+      visitor,
+      flow,
+      call: { callId: "", linkId: "", receipt: null, receiptToken: null },
+      results: [],
+      busy: false,
+      failed: false,
+      turn: Promise.resolve(),
+    };
+    // Map order is start order, so the first of a visitor's runs is their oldest.
+    const own = [...this.#runs.values()].filter((other) => other.visitor === visitor);
+    for (const old of own.slice(0, Math.max(0, own.length - this.#maxPerVisitor + 1))) this.#runs.delete(old.runId);
     this.#runs.set(run.runId, run);
     for (const old of this.#runs.keys()) {
       if (this.#runs.size <= this.#max) break;
       this.#runs.delete(old);
     }
-    return this.#view(run);
+    return { ...(await this.#view(run)), runKey };
   }
 
-  async view(runId: string): Promise<RunAnswer> {
-    const run = this.#runs.get(runId);
+  /** The run, for the holder of its key; an unknown run and a wrong or missing key answer the same 404. */
+  async view(runId: string, runKey: string | undefined): Promise<RunAnswer> {
+    const run = this.#find(runId, runKey);
     return run === undefined ? { ok: false, status: 404, error: "not_found" } : { ok: true, view: await this.#inTurn(run, () => this.#view(run)) };
   }
 
-  /** Runs the next step. One step at a time per run: a second request while one runs answers `busy`. */
-  async step(runId: string): Promise<RunAnswer> {
-    const run = this.#runs.get(runId);
+  /**
+   * Runs the next step, for the holder of the run's key. One step at a time per run: a second
+   * request while one runs answers `busy`.
+   */
+  async step(runId: string, runKey: string | undefined): Promise<RunAnswer> {
+    const run = this.#find(runId, runKey);
     if (run === undefined) return { ok: false, status: 404, error: "not_found" };
     if (run.busy) return { ok: false, status: 409, error: "busy" };
     const steps = this.#scripts[run.flow]!;
@@ -108,6 +154,13 @@ export class DemoRuns {
     } finally {
       run.busy = false;
     }
+  }
+
+  /** The run, when `runKey` is its key; compared as hashes, in constant time. */
+  #find(runId: string, runKey: string | undefined): Run | undefined {
+    const run = this.#runs.get(runId);
+    if (run === undefined || runKey === undefined || runKey.length > MAX_RUN_KEY_LENGTH) return undefined;
+    return timingSafeEqual(keyHash(runKey), run.keyHash) ? run : undefined;
   }
 
   async #runStep(run: Run, index: number): Promise<RunView> {
@@ -155,4 +208,8 @@ export class DemoRuns {
   #describe(flow: string): FlowView {
     return { flow, summary: this.#world.config.flows[flow]!.summary ?? "", steps: this.#scripts[flow]!.map((step) => step.label) };
   }
+}
+
+function keyHash(runKey: string): Buffer {
+  return createHash("sha256").update(runKey, "utf8").digest();
 }

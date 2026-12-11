@@ -14,10 +14,8 @@ import { after, before, describe, it, mock } from "node:test";
 import fc from "fast-check";
 
 import { createReferenceServer } from "../examples/reference-server/src/app.ts";
-import { DemoRuns, type RunView } from "../examples/reference-server/src/demo-runs.ts";
+import { DemoRuns, type RunView, type StartedRun } from "../examples/reference-server/src/demo-runs.ts";
 import {
-  DEMO_CONNECT_SECRET,
-  DEMO_SECRET,
   FIRST_FAILURE_WAIT_MS,
   SCRIPTS,
   createDemoWorld,
@@ -62,7 +60,7 @@ async function serve(ui = true): Promise<Served> {
   const server = createReferenceServer({
     engine: world.engine,
     clock: world.t.clock,
-    stripeSecrets: { identity: [DEMO_SECRET], payments: [DEMO_SECRET], connect: [DEMO_CONNECT_SECRET] },
+    stripeSecrets: world.stripeSecrets,
     receiptLinks: world.receiptLinks,
     ...(ui ? { ui: new DemoRuns(world) } : {}),
   });
@@ -191,9 +189,9 @@ describe("reference UI: static files", () => {
       const res = await raw(s.port, path, { host });
       assert.deepEqual([res.status, JSON.parse(res.body)], [403, { error: "host_not_allowed" }], path);
     }
-    // A webhook signed with the published demo secret, from a page on a rebound name: refused before it is read.
+    // A webhook signed with the world's own secret, from a page on a rebound name: refused before it is read.
     const payload = JSON.stringify({ id: "evt_rebind", type: "checkout.session.completed", data: { object: { id: "cs_fake_1", payment_status: "paid" } } });
-    const signature = signStripePayload(payload, DEMO_SECRET, Math.floor(s.world.t.clock.now().getTime() / 1000));
+    const signature = signStripePayload(payload, s.world.stripeSecrets.payments[0]!, Math.floor(s.world.t.clock.now().getTime() / 1000));
     const res = await raw(s.port, "/webhooks/stripe/payments", { host, "stripe-signature": signature, "content-type": "application/json" }, "POST", payload);
     assert.deepEqual([res.status, JSON.parse(res.body)], [403, { error: "host_not_allowed" }]);
     const local = await raw(s.port, "/webhooks/stripe/payments", { host: `127.0.0.1:${s.port}`, "stripe-signature": signature }, "POST", payload);
@@ -242,11 +240,17 @@ describe("reference UI: demo routes", () => {
   after(() => s.close());
 
   const json = { "content-type": "application/json" };
+  /** Each run's key, as its start answered it, so `next` and `read` send it the way the page does. */
+  const keys = new Map<string, string>();
   const start = async (flow: string) => {
     const res = await fetch(`${s.base}/demo/runs`, { method: "POST", headers: json, body: JSON.stringify({ flow }) });
-    return [res.status, (await res.json()) as RunView] as const;
+    const view = (await res.json()) as StartedRun;
+    if (res.status === 201) keys.set(view.runId, view.runKey);
+    return [res.status, view] as const;
   };
-  const next = (runId: string) => fetch(`${s.base}/demo/runs/${runId}/next`, { method: "POST", headers: json, body: "{}" });
+  const key = (runId: string) => ({ "x-run-key": keys.get(runId) ?? "" });
+  const next = (runId: string) => fetch(`${s.base}/demo/runs/${runId}/next`, { method: "POST", headers: { ...json, ...key(runId) }, body: "{}" });
+  const read = (runId: string) => fetch(`${s.base}/demo/runs/${runId}`, { headers: key(runId) });
 
   it("lists the demo's four flows with their steps", async () => {
     const { flows } = (await (await fetch(`${s.base}/demo/flows`)).json()) as { flows: Array<{ flow: string; summary: string; steps: string[] }> };
@@ -260,7 +264,7 @@ describe("reference UI: demo routes", () => {
     assert.equal(status, 201);
     assert.match(view.runId, /^run_[0-9a-f-]{36}$/);
     assert.deepEqual([view.next, view.done, view.callId, view.state, view.position, view.ledger], [0, false, null, null, null, []]);
-    let last = view;
+    let last: RunView = view;
     for (let i = 0; i < SCRIPTS.deposit.length; i++) {
       const res = await next(view.runId);
       assert.equal(res.status, 200);
@@ -276,7 +280,7 @@ describe("reference UI: demo routes", () => {
     assert.equal(last.position!.status, "completed");
     assert.deepEqual((await (await next(view.runId)).json()) as unknown, { error: "done" });
     assert.equal((await next(view.runId)).status, 409);
-    const again = (await (await fetch(`${s.base}/demo/runs/${view.runId}`)).json()) as RunView;
+    const again = (await (await read(view.runId)).json()) as RunView;
     assert.deepEqual(again.results, last.results);
 
     const check = (await import(new URL("receipt-check.js", PUBLIC).href)) as ReceiptCheckModule;
@@ -292,7 +296,7 @@ describe("reference UI: demo routes", () => {
 
   it("runs owner-command to the end, with no receipt", async () => {
     const [, view] = await start("owner-command");
-    let last = view;
+    let last: RunView = view;
     for (let i = 0; i < SCRIPTS["owner-command"].length; i++) last = (await (await next(view.runId)).json()) as RunView;
     assert.deepEqual(last.results.map((r) => r.ok), [true, true, true, true, true, true]);
     assert.equal(last.done, true);
@@ -302,19 +306,19 @@ describe("reference UI: demo routes", () => {
 
   it("runs two entry calls that reach the door together: both wait for the relay, and each checks its own door (review of #50)", async () => {
     const world = createDemoWorld();
-    const server = createReferenceServer({ engine: world.engine, clock: world.t.clock, stripeSecrets: { identity: [DEMO_SECRET], payments: [DEMO_SECRET], connect: [DEMO_CONNECT_SECRET] }, ui: new DemoRuns(world) });
+    const server = createReferenceServer({ engine: world.engine, clock: world.t.clock, stripeSecrets: world.stripeSecrets, ui: new DemoRuns(world) });
     const runs = new DemoRuns(world);
     try {
-      const a = await runs.start("entry");
-      const b = await runs.start("entry");
+      const a = await runs.start("entry", "visitor");
+      const b = await runs.start("entry", "visitor");
       // Verified one after the other: VER-1 (#71) counts a provisional failure for the subject while
       // an entry is judged, so two calls keying one account at the same instant wait on each other.
       for (let i = 0; i < 2; i++) {
-        await runs.step(a.runId);
-        await runs.step(b.runId);
+        await runs.step(a.runId, a.runKey);
+        await runs.step(b.runId, b.runKey);
       }
       // Both reach the door at once, before the relay has started.
-      const [ra, rb] = await Promise.all([runs.step(a.runId), runs.step(b.runId)]);
+      const [ra, rb] = await Promise.all([runs.step(a.runId, a.runKey), runs.step(b.runId, b.runKey)]);
       for (const r of [ra, rb]) assert.ok(r.ok && r.view.results.at(-1)!.ok, JSON.stringify(r.ok ? r.view.results.at(-1) : r));
       assert.equal(world.openedFor.size, 2);
     } finally {
@@ -326,7 +330,7 @@ describe("reference UI: demo routes", () => {
   it("runs deposit-connect and entry to the end, one step per request", async () => {
     for (const flow of ["deposit-connect", "entry"] as const) {
       const [, view] = await start(flow);
-      let last = view;
+      let last: RunView = view;
       for (let i = 0; i < SCRIPTS[flow].length; i++) last = (await (await next(view.runId)).json()) as RunView;
       assert.deepEqual(last.results.map((r) => [r.label, r.ok]), SCRIPTS[flow].map((step) => [step.label, true]), flow);
       assert.equal(last.done, true);
@@ -351,9 +355,9 @@ describe("reference UI: demo routes", () => {
     res = await fetch(`${s.base}/demo/runs`, { method: "POST", headers: { ...json, origin: s.base }, body: JSON.stringify({ flow: "deposit" }) });
     assert.equal(res.status, 201, "the page's own origin");
     const [, view] = await start("deposit");
-    res = await fetch(`${s.base}/demo/runs/${view.runId}/next`, { method: "POST", headers: { "content-type": "text/plain" }, body: "{}" });
+    res = await fetch(`${s.base}/demo/runs/${view.runId}/next`, { method: "POST", headers: { "content-type": "text/plain", ...key(view.runId) }, body: "{}" });
     assert.equal(res.status, 415);
-    assert.equal(((await (await fetch(`${s.base}/demo/runs/${view.runId}`)).json()) as RunView).next, 0, "nothing ran");
+    assert.equal(((await (await read(view.runId)).json()) as RunView).next, 0, "nothing ran");
   });
 
   it("answers 404 for unknown runs and 405 for the wrong method", async () => {
@@ -377,18 +381,18 @@ describe("reference UI: demo routes", () => {
 describe("reference UI: DemoRuns", () => {
   it("runs one step at a time per run: a second request while one runs is busy", async () => {
     const runs = new DemoRuns(createDemoWorld());
-    const { runId } = await runs.start("deposit");
-    const first = runs.step(runId);
-    assert.deepEqual(await runs.step(runId), { ok: false, status: 409, error: "busy" });
+    const { runId, runKey } = await runs.start("deposit", "visitor");
+    const first = runs.step(runId, runKey);
+    assert.deepEqual(await runs.step(runId, runKey), { ok: false, status: 409, error: "busy" });
     const done = await first;
     assert.equal(done.ok && done.view.next, 1);
   });
 
   it("answers a view asked for during a step after that step, never half way", async () => {
     const runs = new DemoRuns(createDemoWorld());
-    const { runId } = await runs.start("deposit");
-    const stepping = runs.step(runId);
-    const seen = await runs.view(runId);
+    const { runId, runKey } = await runs.start("deposit", "visitor");
+    const stepping = runs.step(runId, runKey);
+    const seen = await runs.view(runId, runKey);
     assert.ok(seen.ok);
     assert.equal(seen.view.next, 1);
     assert.notEqual(seen.view.callId, null);
@@ -400,17 +404,17 @@ describe("reference UI: DemoRuns", () => {
     const s = await serve();
     try {
       const runs = new DemoRuns(s.world);
-      const a = await runs.start("deposit");
-      const b = await runs.start("deposit");
+      const a = await runs.start("deposit", "visitor");
+      const b = await runs.start("deposit", "visitor");
       const payAt = SCRIPTS.deposit.findIndex((step) => step.label.startsWith("pay: link"));
       for (let i = 0; i <= payAt; i++) {
-        await runs.step(a.runId);
-        await runs.step(b.runId);
+        await runs.step(a.runId, a.runKey);
+        await runs.step(b.runId, b.runKey);
       }
       let last: RunView | null = null;
-      for (const runId of [a.runId, b.runId]) {
-        let answer = await runs.step(runId);
-        while (answer.ok && !answer.view.done) answer = await runs.step(runId);
+      for (const { runId, runKey } of [a, b]) {
+        let answer = await runs.step(runId, runKey);
+        while (answer.ok && !answer.view.done) answer = await runs.step(runId, runKey);
         assert.ok(answer.ok);
         assert.ok(answer.view.results.every((r) => r.ok), JSON.stringify(answer.view.results.filter((r) => !r.ok)));
         assert.equal(answer.view.results[payAt]!.detail.endsWith(`cs_fake_${runId === a.runId ? 1 : 2}"`), true);
@@ -426,28 +430,28 @@ describe("reference UI: DemoRuns", () => {
 
   it("keeps only the newest runs", async () => {
     const runs = new DemoRuns(createDemoWorld(), 2);
-    const a = await runs.start("deposit");
-    const b = await runs.start("owner-command");
-    const c = await runs.start("deposit");
-    assert.deepEqual(await runs.view(a.runId), { ok: false, status: 404, error: "not_found" });
-    assert.equal((await runs.view(b.runId)).ok, true);
-    assert.equal((await runs.view(c.runId)).ok, true);
+    const a = await runs.start("deposit", "visitor");
+    const b = await runs.start("owner-command", "visitor");
+    const c = await runs.start("deposit", "visitor");
+    assert.deepEqual(await runs.view(a.runId, a.runKey), { ok: false, status: 404, error: "not_found" });
+    assert.equal((await runs.view(b.runId, b.runKey)).ok, true);
+    assert.equal((await runs.view(c.runId, c.runKey)).ok, true);
   });
 
   it("ends a run on a step that throws, naming an engine refusal and hiding anything else", async () => {
     const world = createDemoWorld();
     const runs = new DemoRuns(world);
     world.engine.startCall = () => Promise.reject(new EngineError("unknown_call", "secret detail"));
-    let run = await runs.start("deposit");
-    let answer = await runs.step(run.runId);
+    let run = await runs.start("deposit", "visitor");
+    let answer = await runs.step(run.runId, run.runKey);
     assert.ok(answer.ok);
     assert.deepEqual(answer.view.results, [{ index: 0, label: "deposit: call started", detail: "refused: unknown_call", ok: false }]);
     assert.equal(answer.view.done, true);
-    assert.deepEqual(await runs.step(run.runId), { ok: false, status: 409, error: "done" });
+    assert.deepEqual(await runs.step(run.runId, run.runKey), { ok: false, status: 409, error: "done" });
 
     world.engine.startCall = () => Promise.reject(new Error("secret detail"));
-    run = await runs.start("owner-command");
-    answer = await runs.step(run.runId);
+    run = await runs.start("owner-command", "visitor");
+    answer = await runs.step(run.runId, run.runKey);
     assert.ok(answer.ok);
     assert.equal(answer.view.results[0]!.detail, "failed: internal error");
   });
@@ -470,12 +474,12 @@ describe("reference UI: the page's checks (receipt-check.js, no DOM)", () => {
     check = (await import(new URL("receipt-check.js", PUBLIC).href)) as ReceiptCheckModule;
     const world = createDemoWorld();
     const runs = new DemoRuns(world);
-    const server = createReferenceServer({ engine: world.engine, clock: world.t.clock, stripeSecrets: { identity: [], payments: [DEMO_SECRET] } });
+    const server = createReferenceServer({ engine: world.engine, clock: world.t.clock, stripeSecrets: { identity: [], payments: world.stripeSecrets.payments } });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     world.base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    const { runId } = await runs.start("deposit");
-    let answer = await runs.step(runId);
-    while (answer.ok && !answer.view.done) answer = await runs.step(runId);
+    const { runId, runKey } = await runs.start("deposit", "visitor");
+    let answer = await runs.step(runId, runKey);
+    while (answer.ok && !answer.view.done) answer = await runs.step(runId, runKey);
     await new Promise<void>((resolve) => server.close(() => resolve()));
     assert.ok(answer.ok);
     receipt = (await world.engine.receipt(answer.view.callId!))!;
@@ -685,8 +689,8 @@ describe("reference UI: the demo world's adapters and clock (review of #50)", ()
   it("counts only a door opened for this run's own grant, never one opened for another grant", async () => {
     const world = createDemoWorld();
     const runs = new DemoRuns(world);
-    const first = await runs.start("entry");
-    for (let i = 0; i < 3; i++) await runs.step(first.runId);
+    const first = await runs.start("entry", "visitor");
+    for (let i = 0; i < 3; i++) await runs.step(first.runId, first.runKey);
     assert.equal(world.doorsOpened.length, 1);
     // The same world, but the record of which grants opened a door is lost: a door did open (for the
     // first run), yet none for this run's grant, so the step must not pass.

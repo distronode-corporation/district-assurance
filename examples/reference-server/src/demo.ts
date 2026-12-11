@@ -25,7 +25,7 @@ import type { AddressInfo } from "node:net";
 import { verifyChain, verifyReceipt, type SignedReceipt } from "../../../src/index.ts";
 import { createReferenceServer } from "./app.ts";
 import { isProgram } from "./main.ts";
-import { CALLBACK_SCRIPT, DEMO_CONNECT_SECRET, DEMO_SECRET, SCRIPTS, createDemoWorld, type ScriptRun, type ScriptStep } from "./script.ts";
+import { CALLBACK_SCRIPT, SCRIPTS, createDemoWorld, type ScriptRun, type ScriptStep } from "./script.ts";
 
 const log = (step: string, detail = "") => console.log(`  ${step.padEnd(36)} ${detail}`);
 
@@ -47,7 +47,7 @@ export async function runDemo(print = true): Promise<DemoResult> {
   const world = createDemoWorld();
   const server = createReferenceServer({
     engine: world.engine,
-    stripeSecrets: { identity: [DEMO_SECRET], payments: [DEMO_SECRET], connect: [DEMO_CONNECT_SECRET] },
+    stripeSecrets: world.stripeSecrets,
     clock: world.t.clock,
     receiptLinks: world.receiptLinks,
   });
