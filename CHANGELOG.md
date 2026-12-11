@@ -112,6 +112,18 @@ not bring one.
   rather than 11.0.8 to avoid GHSA-3924-r96c-gp9w, which covers 11.0.6 to 11.0.9. The package
   installs none of them, so nothing changes for anyone who uses it (#214).
 
+### Fixed
+
+- **The demo UI's Stripe webhooks take only its own secrets.** `npm run ui` and `npm run demo`
+  make random signing secrets at each start and sign their scripted events with them, so the
+  webhook routes no longer accept the secret the demo used to publish. The `DEMO_SECRET` and
+  `DEMO_CONNECT_SECRET` exports of the example's `script.ts` are gone; a world's secrets are its
+  `stripeSecrets` (#204).
+- **Each demo run is its visitor's.** Starting a run answers a run key once, and the run is read
+  or stepped only with it (the page sends it as `X-Run-Key`), so a run's id alone no longer
+  opens it. Each visitor holds 3 runs at most beside the shared pool of 20: a visitor who
+  already holds 3 replaces their own oldest with a new one (#205).
+
 ## [1.0.0] - 2026-11-28
 
 district-assurance 1.0.0 is 0.4.2's engine with a stable API. Nothing was removed or renamed, so a

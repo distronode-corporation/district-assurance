@@ -412,9 +412,9 @@ const MULTIPART_OVERHEAD_BYTES = 16 * 1024;
 /**
  * With the UI on, the server answers this machine's own names on its own port only, on every
  * route: a page on another name (DNS rebinding) or another port gets nothing, not the UI, not the
- * receipts, and not the webhooks that accept the demo's published secret. The IP address the
- * connection arrived on counts as this machine's too (a container platform's health check sends
- * it): a rebound name is sent as the name, never as the address it resolved to.
+ * receipts, and not the webhooks. The IP address the connection arrived on counts as this
+ * machine's too (a container platform's health check sends it): a rebound name is sent as the
+ * name, never as the address it resolved to.
  */
 export function isLocalHost(host: string, socket: Pick<Socket, "localPort" | "localAddress">): boolean {
   const h = host.toLowerCase();
@@ -781,7 +781,10 @@ export function createReferenceServer(options: ReferenceServerOptions): Server {
       seen.route = runId === undefined ? "/demo/runs" : next === undefined ? "/demo/runs/:runId" : "/demo/runs/:runId/next";
       const post = runId === undefined || next !== undefined;
       if (method !== (post ? "POST" : "GET")) throw new HttpError(405, "method_not_allowed");
-      if (!post) return answer(await runs.view(runId as string));
+      // The key the run's start answered (#205): without it, knowing the id reads and steps nothing.
+      const key = req.headers["x-run-key"];
+      const runKey = typeof key === "string" ? key : undefined;
+      if (!post) return answer(await runs.view(runId as string, runKey));
       // A page on another origin can send a simple POST without asking; it cannot send JSON
       // without a preflight this server never answers, nor forge its Origin.
       if (!(req.headers["content-type"] ?? "").startsWith("application/json")) throw new HttpError(415, "json_required");
@@ -791,7 +794,7 @@ export function createReferenceServer(options: ReferenceServerOptions): Server {
       const own = isLocalHost(host, req.socket) ? [`http://${host}`] : [];
       if (origin !== undefined && !own.includes(origin) && !(origins.get(host.toLowerCase()) ?? []).includes(origin)) throw new HttpError(403, "cross_origin");
       const body = await readBody(req, limits.demo);
-      if (runId !== undefined) return answer(await runs.step(runId));
+      if (runId !== undefined) return answer(await runs.step(runId, runKey));
       let flow: unknown;
       try {
         flow = (JSON.parse(body) as { flow?: unknown } | null)?.flow;
@@ -799,7 +802,7 @@ export function createReferenceServer(options: ReferenceServerOptions): Server {
         throw new HttpError(400, "malformed_json");
       }
       if (typeof flow !== "string" || !runs.hasFlow(flow)) throw new HttpError(400, "unknown_flow");
-      return [201, (await runs.start(flow)) as unknown as Json];
+      return [201, (await runs.start(flow, addressOf(req))) as unknown as Json];
     }
     return [404, { error: "not_found" }];
   }

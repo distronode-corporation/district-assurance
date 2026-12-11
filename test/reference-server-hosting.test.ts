@@ -15,9 +15,9 @@ import { describe, it, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { createReferenceServer, isLocalHost, type ReferenceServerOptions, type RequestLog } from "../examples/reference-server/src/app.ts";
-import { DemoRuns, type RunView } from "../examples/reference-server/src/demo-runs.ts";
+import { DemoRuns, type RunView, type StartedRun } from "../examples/reference-server/src/demo-runs.ts";
 import { DEFAULT_HOST, MAX_PROXY_HOPS, bindHost, hostingFromEnv, isLoopback, proxyTrust, publicOrigins, selfBase } from "../examples/reference-server/src/hosting.ts";
-import { DEMO_CONNECT_SECRET, DEMO_SECRET, SCRIPTS, createDemoWorld } from "../examples/reference-server/src/script.ts";
+import { SCRIPTS, createDemoWorld } from "../examples/reference-server/src/script.ts";
 import { createUi } from "../examples/reference-server/src/ui.ts";
 import { FixedClock } from "../src/testing/index.ts";
 
@@ -42,7 +42,7 @@ async function serveUi(ctx: TestContext, extra: Partial<ReferenceServerOptions> 
   const server = createReferenceServer({
     engine: world.engine,
     clock: world.t.clock,
-    stripeSecrets: { identity: [DEMO_SECRET], payments: [DEMO_SECRET], connect: [DEMO_CONNECT_SECRET] },
+    stripeSecrets: world.stripeSecrets,
     receiptLinks: world.receiptLinks,
     ui: new DemoRuns(world),
     ...extra,
@@ -171,7 +171,8 @@ describe("public origins (#196, #197)", () => {
   it("starts and steps a run behind TLS only from the configured https origin", async (ctx) => {
     const port = await serveUi(ctx, { publicOrigins: [PUBLIC] });
     const json = { "content-type": "application/json" };
-    const post = (path: string, headers: Record<string, string>, body = "{}") => raw(port, path, { ...json, ...headers }, "POST", body);
+    let runKey = "";
+    const post = (path: string, headers: Record<string, string>, body = "{}") => raw(port, path, { ...json, "x-run-key": runKey, ...headers }, "POST", body);
     const flow = JSON.stringify({ flow: "deposit" });
     for (const origin of ["http://demo.example.test", "https://evil.example.test", "https://demo.example.test:8443", "null", `http://127.0.0.1:${port}`]) {
       const res = await post("/demo/runs", { host: "demo.example.test", origin }, flow);
@@ -179,7 +180,8 @@ describe("public origins (#196, #197)", () => {
     }
     const started = await post("/demo/runs", { host: "demo.example.test", origin: PUBLIC }, flow);
     assert.equal(started.status, 201);
-    const { runId } = JSON.parse(started.body) as RunView;
+    const { runId, runKey: key } = JSON.parse(started.body) as StartedRun;
+    runKey = key;
     // The https origin is not this machine's: a page on 127.0.0.1 is plain http, as before.
     assert.equal((await post(`/demo/runs/${runId}/next`, { host: `127.0.0.1:${port}`, origin: PUBLIC })).status, 403);
     assert.equal((await post(`/demo/runs/${runId}/next`, { host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}` })).status, 200);

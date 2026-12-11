@@ -13,7 +13,7 @@ import fc from "fast-check";
 
 import { createReferenceServer } from "../../examples/reference-server/src/app.ts";
 import { DemoRuns } from "../../examples/reference-server/src/demo-runs.ts";
-import { DEMO_SECRET, createDemoWorld, type DemoWorld } from "../../examples/reference-server/src/script.ts";
+import { createDemoWorld, type DemoWorld } from "../../examples/reference-server/src/script.ts";
 import { STATIC_FILES } from "../../examples/reference-server/src/static.ts";
 import { signStripePayload } from "../../src/webhooks/stripe.ts";
 import { fuzz, int, jsonValue, mutate, nastyString, pick, printableString } from "./harness.ts";
@@ -36,7 +36,7 @@ async function serve(ui: boolean): Promise<Served> {
   const server = createReferenceServer({
     engine: world.engine,
     clock: world.t.clock,
-    stripeSecrets: { identity: [DEMO_SECRET], payments: [DEMO_SECRET] },
+    stripeSecrets: { identity: world.stripeSecrets.identity, payments: world.stripeSecrets.payments },
     // Every route that reads a body, under one small limit, so the oversized bodies get a 413.
     // Every request here comes from one address, so the per-address limit (SRV-2, tested on its
     // own) is set out of reach: this property is about parsing, not about being rate limited.
@@ -140,7 +140,7 @@ function body(g: fc.GeneratorValue, path: string, served: Served): { body: strin
       data: { object: { id: pick(g, ["vs_1", "cs_1", `x_${g(printableString, 6)}`]), payment_status: pick(g, ["paid", "unpaid", 1]) } },
     };
     const text = chance(g, 0.8) ? JSON.stringify(chance(g, 0.6) ? event : mutate(g, event)) ?? "" : g(nastyString, 80);
-    const signature = pick(g, [signStripePayload(text, DEMO_SECRET, now), signStripePayload(text, "whsec_other", now), `t=${now},v1=${g(printableString, 64)}`, g(nastyString, 30)]);
+    const signature = pick(g, [signStripePayload(text, served.world.stripeSecrets.payments[0]!, now), signStripePayload(text, "whsec_other", now), `t=${now},v1=${g(printableString, 64)}`, g(nastyString, 30)]);
     return { body: text, headers: chance(g, 0.9) ? [`Stripe-Signature: ${signature}`] : [] };
   }
   const json = pick<() => string>(g, [() => JSON.stringify({ flow: pick(g, ["deposit", "owner-command", "nope", 1, null]) }), () => JSON.stringify(g(jsonValue, 3)), () => g(nastyString, 60), () => ""])();

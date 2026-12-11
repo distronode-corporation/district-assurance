@@ -36,9 +36,9 @@ the repository's README.md, "The reference server":
 |---|---|
 | `GET /`, `/app.js`, `/receipt-check.js`, `/style.css` | the page, from a fixed allow-list |
 | `GET /demo/flows` | the flows and their step names |
-| `POST /demo/runs` | `{"flow": "deposit"}` starts a run (`201`); nothing runs yet |
-| `GET /demo/runs/:runId` | the run: its step results, session state, flow position, ledger entries |
-| `POST /demo/runs/:runId/next` | runs the next step and answers the run (`409` when done or busy) |
+| `POST /demo/runs` | `{"flow": "deposit"}` starts a run (`201`) and answers its `runKey`, once; nothing runs yet |
+| `GET /demo/runs/:runId` | with the run's key in `X-Run-Key`: the run, its step results, session state, flow position, ledger entries |
+| `POST /demo/runs/:runId/next` | with the run's key in `X-Run-Key`: runs the next step and answers the run (`409` when done or busy) |
 
 How the page is kept small and safe:
 
@@ -57,9 +57,15 @@ How the page is kept small and safe:
   on a public one), which another site cannot send without a preflight this server never answers.
 - No secret reaches the browser: it sees session states, ledger entries, the receipt and the public
   key set, all of which hold no values the caller keyed. The Stripe routes on this server accept
-  only the demo's published secret, so point `stripe listen` at `npm run serve` instead.
-- The server keeps the newest 20 runs. Like the rest of this server it is a local demo, not hardened
-  for production.
+  only the signing secrets the process makes at start for its own scripted events, which nothing
+  outside it knows, so point `stripe listen` at `npm run serve` instead.
+- A run is its starter's: `POST /demo/runs` answers a run key once, the server keeps only the key's
+  hash, and the run is read or stepped only with that key (a missing or wrong key answers `404`,
+  as an unknown run does). The page holds the key in memory, so a reload starts over.
+- The server keeps each visitor's newest 3 runs (the visitor is the caller the rate limit counts):
+  a visitor who already holds 3 replaces their own oldest. Beyond that it keeps the newest 20 of
+  all, so once the pool is full a new run replaces the oldest run, whoever started it. Like the
+  rest of this server it is a local demo, not hardened for production.
 - The sample receiver of record deliveries (`POST /webhooks/records`) keeps the idempotency keys it
   has received in memory only, so a restart forgets them and a redelivered record is applied again.
   A real receiver must store them durably, and mark a key received in the same transaction that
@@ -224,12 +230,14 @@ Before you put it anywhere public:
 
 - It is a demo, not hardened for production (ROADMAP.md, M8). Serve it over TLS, and list the
   exact `https://` origin.
-- The demo UI's Stripe webhook routes accept the demo's published signing secret, so anyone who can
-  reach them can send it made-up events. On fake adapters that changes nothing outside the demo;
-  never give this server real data.
+- The demo UI's Stripe webhook routes accept only the random secrets the process made at start for
+  its own scripted events. It still runs on fake adapters and made-up records only; never give this
+  server real data.
 - Give `npm run serve` test-mode Stripe keys only (it refuses anything but `rk_test_...`), and
   never bake a key into an image: pass it at run time.
-- Every visitor shares the same newest 20 runs, and a run's id is its only key.
+- Every visitor draws from the same pool of 20 runs, at most 3 each. Behind a proxy, set
+  `TRUST_PROXY_ADDRESSES` or `TRUST_PROXY_HOPS`, or every visitor counts as the proxy and shares
+  its 3. A run is read or stepped only with the key its start answered.
 - `npm run demo:e2e` is local-only, and there is no container or hosted way to run it, by design: it
   needs a Stripe test secret key (`sk_test_`), and that key never goes on a public host, where
   every visitor would be spending it. It always binds `127.0.0.1` (`HOST` and `PUBLIC_ORIGINS` do

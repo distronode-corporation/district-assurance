@@ -742,9 +742,9 @@ describe("reference server limits", () => {
     assert.deepEqual([res.status, await res.json()], [413, { error: "body_too_large" }]);
     res = await start(JSON.stringify({ flow: "deposit" }));
     assert.equal(res.status, 201);
-    const { runId } = (await res.json()) as { runId: string };
-    await fetch(`${s.base}/demo/runs/${runId}`);
-    await fetch(`${s.base}/demo/runs/${runId}/next`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    const { runId, runKey } = (await res.json()) as { runId: string; runKey: string };
+    await fetch(`${s.base}/demo/runs/${runId}`, { headers: { "x-run-key": runKey } });
+    await fetch(`${s.base}/demo/runs/${runId}/next`, { method: "POST", headers: { "content-type": "application/json", "x-run-key": runKey }, body: "{}" });
     await fetch(`${s.base}/demo/flows`);
     await fetch(`${s.base}/`);
     assert.deepEqual(

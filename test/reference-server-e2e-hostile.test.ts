@@ -151,7 +151,8 @@ describe("hostile #50: the demo routes", () => {
   });
 
   it("R2: refuses a step sent cross-origin, from a sandboxed frame, or as a simple form", async () => {
-    const { runId } = (await (await post("/demo/runs", JSON.stringify({ flow: "entry" }))).json()) as { runId: string };
+    const { runId, runKey } = (await (await post("/demo/runs", JSON.stringify({ flow: "entry" }))).json()) as { runId: string; runKey: string };
+    // Each with the run's own key, so the origin or the content type is what refuses it.
     for (const [headers, status] of [
       [{ "content-type": "application/json", origin: "null" }, 403],
       [{ "content-type": "application/json", origin: "http://evil.example" }, 403],
@@ -159,10 +160,10 @@ describe("hostile #50: the demo routes", () => {
       [{ "content-type": "application/x-www-form-urlencoded" }, 415],
       [{ "content-type": "multipart/form-data; boundary=x" }, 415],
     ] as const) {
-      const res = await post(`/demo/runs/${runId}/next`, "{}", headers as Record<string, string>);
+      const res = await post(`/demo/runs/${runId}/next`, "{}", { ...headers, "x-run-key": runKey } as Record<string, string>);
       assert.equal(res.status, status, JSON.stringify(headers));
     }
-    const view = (await (await fetch(`${base}/demo/runs/${runId}`)).json()) as { next: number };
+    const view = (await (await fetch(`${base}/demo/runs/${runId}`, { headers: { "x-run-key": runKey } })).json()) as { next: number };
     assert.equal(view.next, 0, "no refused request ran a step");
   });
 
@@ -181,13 +182,13 @@ describe("hostile #50: DemoRuns", () => {
     const held = new Promise<void>((resolve) => (release = resolve));
     const slow: ScriptStep = { label: "slow", run: async () => (await held, { detail: "done", ok: true }) };
     const runs = new DemoRuns(world, 1, { entry: [slow], deposit: [slow] });
-    const first = await runs.start("entry");
-    const stepping = runs.step(first.runId);
-    await runs.start("deposit");
+    const first = await runs.start("entry", "visitor");
+    const stepping = runs.step(first.runId, first.runKey);
+    await runs.start("deposit", "visitor");
     release();
     const answer = await stepping;
     assert.ok(answer.ok);
-    assert.deepEqual(await runs.view(first.runId), { ok: false, status: 404, error: "not_found" });
+    assert.deepEqual(await runs.view(first.runId, first.runKey), { ok: false, status: 404, error: "not_found" });
     await world.close();
   });
 
@@ -198,9 +199,9 @@ describe("hostile #50: DemoRuns", () => {
     let ran = 0;
     const slow: ScriptStep = { label: "slow", run: async () => (ran++, await held, { detail: "done", ok: true }) };
     const runs = new DemoRuns(world, 5, { entry: [slow, slow] });
-    const run = await runs.start("entry");
-    const first = runs.step(run.runId);
-    assert.deepEqual(await runs.step(run.runId), { ok: false, status: 409, error: "busy" });
+    const run = await runs.start("entry", "visitor");
+    const first = runs.step(run.runId, run.runKey);
+    assert.deepEqual(await runs.step(run.runId, run.runKey), { ok: false, status: 409, error: "busy" });
     release();
     assert.ok((await first).ok);
     assert.equal(ran, 1);
@@ -216,8 +217,8 @@ describe("hostile #50: DemoRuns", () => {
       },
     };
     const runs = new DemoRuns(world, 5, { entry: [leaky] });
-    const run = await runs.start("entry");
-    const answer = await runs.step(run.runId);
+    const run = await runs.start("entry", "visitor");
+    const answer = await runs.step(run.runId, run.runKey);
     assert.ok(answer.ok);
     assert.equal(JSON.stringify(answer.view).includes("sk_test_"), false);
     assert.equal(answer.view.results[0]!.detail, "failed: internal error");

@@ -19,7 +19,8 @@
 // them (`RequestLog` in app.ts), with the wall-clock time: the demo's own clock is a fixed one.
 //
 // Fake adapters and made-up records only (script.ts). The Stripe webhook routes accept only the
-// demo's published signing secret here, so this is not the server to point `stripe listen` at;
+// signing secrets this process made for its own scripted events (`stripeSecrets` in script.ts),
+// which nothing outside it knows, so this is not the server to point `stripe listen` at;
 // `npm run serve` is.
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -30,7 +31,7 @@ import { createReferenceServer, logJsonLines, type RequestLog } from "./app.ts";
 import { DemoRuns } from "./demo-runs.ts";
 import { hostingFromEnv, selfBase, type Hosting } from "./hosting.ts";
 import { guardLogStream, isProgram } from "./main.ts";
-import { DEMO_CONNECT_SECRET, DEMO_SECRET, createDemoWorld, type DemoWorld } from "./script.ts";
+import { createDemoWorld, type DemoWorld } from "./script.ts";
 import { openStoreDirectory } from "./sqlite-stores.ts";
 
 export interface Ui {
@@ -71,7 +72,7 @@ export function createUi(env: Readonly<Record<string, string | undefined>>, opti
     server = createReferenceServer({
       engine: world.engine,
       clock: world.t.clock,
-      stripeSecrets: { identity: [DEMO_SECRET], payments: [DEMO_SECRET], connect: [DEMO_CONNECT_SECRET] },
+      stripeSecrets: world.stripeSecrets,
       ui: new DemoRuns(world),
       receiptLinks: world.receiptLinks,
       publicOrigins: hosting.publicOrigins,

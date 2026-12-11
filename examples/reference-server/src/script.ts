@@ -8,9 +8,10 @@
 // script, never drive the engine with values of its own.
 //
 // Everything is made up: the accounts, the PIN, the date of birth and the phone numbers (555
-// numbers). The Stripe webhooks are signed here with a demo secret and posted to the reference
-// server over the loopback. Gate's door is an example relay on the loopback that checks each grant
+// numbers). The Stripe webhooks are signed here with the world's own signing secrets, random for
+// each world and never published, and posted to the reference server over the loopback. Gate's door is an example relay on the loopback that checks each grant
 // with the engine's access key before it "opens" (it only records the door's name).
+import { randomBytes } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
@@ -39,10 +40,23 @@ import { createDoorRelay } from "./door-relay.ts";
 import { ReceiptLinks } from "./app.ts";
 import { demoConfig } from "./flows.ts";
 
-/** The demo's webhook signing secret. Not a secret: it is published here on purpose. */
-export const DEMO_SECRET = "whsec_demo_not_a_secret";
-/** The demo's Connect endpoint secret (connect-mode payments), published on purpose too. */
-export const DEMO_CONNECT_SECRET = "whsec_demo_connect_not_a_secret";
+/**
+ * A webhook signing secret made for one demo world: 32 random bytes, never written anywhere. Each
+ * world signs its scripted events with its own, and its server accepts only those, so an event
+ * forged by anyone else, on a public demo too, is refused with a 400 (#204).
+ */
+export function demoWebhookSecret(): string {
+  return `whsec_${randomBytes(32).toString("base64url")}`;
+}
+
+/** The Stripe signing secrets of one demo world, as `createReferenceServer`'s `stripeSecrets` takes them. */
+export interface DemoStripeSecrets {
+  /** The identity and payments endpoints share one secret here. */
+  identity: readonly string[];
+  payments: readonly string[];
+  /** The Connect endpoint's own secret (connect-mode payments). */
+  connect: readonly string[];
+}
 /** The made-up business account connect-mode deposits are taken on. */
 export const DEMO_ACCOUNT = "acct_demo_business";
 const OWNER_ACCOUNT = "10000001";
@@ -96,7 +110,9 @@ export interface DemoWorld {
   base: string;
   /** The ledger both engines append to: `t.ledger`, or the durable one given in `stores`. */
   ledger: DemoStores["ledger"];
-  /** Signs a Stripe event with the demo secret (the Connect one on the Connect route) and posts it. */
+  /** This world's own webhook signing secrets: give them to the server that receives `stripe()`. */
+  stripeSecrets: DemoStripeSecrets;
+  /** Signs a Stripe event with this world's secret (the Connect one on the Connect route) and posts it. */
   stripe(path: string, type: string, object: Record<string, unknown>, account?: string): Promise<Record<string, unknown>>;
   /** Gate's one door controller, the relay adapter to the example door relay, on both engines. */
   lobby: AccessController;
@@ -218,8 +234,11 @@ export function createDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     adapters: { ledger, sessions: t.sessions, records, identity: t.identity, carrier: t.carrier, messages: t.messages, payments, counters: t.counters, dialer: t.dialer, signer: generateTestSigner(), access: { lobby }, accessSigner },
   });
   let n = 0;
+  const secret = demoWebhookSecret();
+  const connectSecret = demoWebhookSecret();
   const world: DemoWorld = {
     t,
+    stripeSecrets: { identity: [secret], payments: [secret], connect: [connectSecret] },
     engine: t.engine,
     other,
     base: "",
@@ -269,8 +288,7 @@ export function createDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     },
     async stripe(path, type, object, account) {
       const payload = JSON.stringify({ id: `evt_demo_${++n}`, type, livemode: false, data: { object }, ...(account === undefined ? {} : { account }) });
-      const secret = path.endsWith("/connect") ? DEMO_CONNECT_SECRET : DEMO_SECRET;
-      const header = signStripePayload(payload, secret, Math.floor(clock.now().getTime() / 1000));
+      const header = signStripePayload(payload, path.endsWith("/connect") ? connectSecret : secret, Math.floor(clock.now().getTime() / 1000));
       const res = await fetch(`${world.base}${path}`, { method: "POST", headers: { "stripe-signature": header }, body: payload });
       return (await res.json()) as Record<string, unknown>;
     },
