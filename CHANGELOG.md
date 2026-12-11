@@ -66,6 +66,12 @@ not bring one.
   not, so a read-only container filesystem fails at once rather than at the first write. The image
   has an empty owner-only `/data` to mount a volume on (#203).
 
+- **A published demo image.** Each release now builds the reference server's image from the
+  tagged commit and pushes it to `ghcr.io/distronode-corporation/district-assurance-demo:X.Y.Z`,
+  with BuildKit's SBOM and provenance in it and a Sigstore-signed provenance attestation on its
+  digest, so a host can pull a pinned digest and check it with `gh attestation verify`. A dry
+  run builds the image and pushes nothing (#201).
+
 ### Changed
 
 - **The demo UI also answers the address a connection arrived on.** With its port, the IP address

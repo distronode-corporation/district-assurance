@@ -172,6 +172,23 @@ signed. The tag's GitHub release has the same tarball (with its SHA-256), the SB
 attestation's Sigstore bundle; `--bundle district-assurance-X.Y.Z.tgz.sbom.sigstore.json` checks
 against that bundle instead of looking the attestation up.
 
+The reference server's demo image: from the first release after 1.0.0, the same workflow builds
+`examples/reference-server/Dockerfile` from the tagged commit and pushes it to
+`ghcr.io/distronode-corporation/district-assurance-demo:X.Y.Z`, with a Sigstore-signed SLSA
+provenance attestation on its digest. Pull it by digest, and check the attestation first (the
+digest is in the release run's summary, or `docker buildx imagetools inspect` of the tag):
+
+```sh
+gh attestation verify oci://ghcr.io/distronode-corporation/district-assurance-demo@sha256:<digest> \
+  --repo distronode-corporation/district-assurance \
+  --signer-workflow distronode-corporation/district-assurance/.github/workflows/release.yml \
+  --source-ref refs/heads/main
+docker pull ghcr.io/distronode-corporation/district-assurance-demo@sha256:<digest>
+```
+
+It is the demo (fake adapters, made-up records), not hardened for production; the reference
+server's README has its settings.
+
 ### Uninstall
 
 ```sh
@@ -437,8 +454,9 @@ version and dates its `## [X.Y.Z] - YYYY-MM-DD` section in CHANGELOG.md. When it
    own GitHub OIDC identity, with the signature and its transparency log entry in the tag. There
    is no long-lived signing key. It verifies the signature, pushes the tag, fetches it back and
    verifies it again; nothing is built from a tag that fails.
-3. It builds, checks and publishes to npm with provenance, signs an SBOM attestation, and makes
-   the tag's GitHub release with the tarball, the SBOM and the attestation's bundle.
+3. It builds, checks and publishes to npm with provenance, signs an SBOM attestation, pushes the
+   reference server's demo image to ghcr.io with a signed provenance attestation, and makes the
+   tag's GitHub release with the tarball, the SBOM and the attestation's bundle.
 
 Anyone with write access to this repository can create a `v*` tag, but only a version under a
 tag that this workflow made and signed, running on main, is ever published: the release checks

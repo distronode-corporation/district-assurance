@@ -1091,14 +1091,18 @@ through (tested). It runs only in this repository, on a commit that is on main, 
 supply-chain checks pass on it. The tarball must be byte-identical across two builds and a third on a fresh runner, holds
 only `dist/` and the listed documents, and passes an unpack-and-import smoke test before it is
 published. There is no npm token: trusted publishing uses the publish job's short-lived OIDC
-token (the tag job's, the only other job granted `id-token: write`, signs only the tag), and npm provenance ties the tarball to the commit
+token (the tag job's signs only the tag, and the image job's only the demo image's provenance), and npm provenance ties the tarball to the commit
 and workflow that built it. The same job writes a CycloneDX SBOM of the published package,
 refuses it if it names any runtime dependency, and signs an SBOM attestation for the tarball
 through Sigstore before publishing; a separate job with `contents: write` and no OIDC token
 attaches the tarball, the SBOM and the attestation's bundle to the tag's GitHub release. The
 release files are kept before the publish, and a rerun after npm accepted the version publishes
 nothing again when the registry serves the very bytes checked (npm's sha512 integrity), and fails
-when it serves other bytes under that version (tested). `gitsign verify-tag`,
+when it serves other bytes under that version (tested). After the publish, an image job with
+`packages: write` and no `contents: write` builds the reference server's demo image from the
+tagged commit (its base image pinned by digest, BuildKit and its SBOM scanner pinned by digest),
+pushes it to ghcr.io, and signs a SLSA provenance attestation on its digest; the GitHub release
+waits for it, so a failed image leaves the tag to be resumed (tested). `gitsign verify-tag`,
 `npm audit signatures` and `gh attestation verify` check a release (README.md, "Checking a
 release"). The release pull request's approval is the only person's act, so a compromised
 maintainer account that can approve one can release; the default branch's rules (the code

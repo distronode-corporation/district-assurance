@@ -148,8 +148,17 @@ before it listens:
 client can send it. Without one, behind a proxy every visitor shares the proxy's address and its
 one rate-limit window. Check what your proxy or platform appends before choosing a hop count.
 
-The image (`Dockerfile`, built from the repository root of a release tag's checkout, since the npm
-package does not hold `examples/`):
+From the first release after 1.0.0, each release publishes the image, built by the release
+workflow from the tagged commit, as `ghcr.io/distronode-corporation/district-assurance-demo:X.Y.Z`
+with a signed provenance attestation. Pull it by digest, not by tag, after checking the
+attestation (the package's README, "Verify a release"):
+
+```sh
+docker pull ghcr.io/distronode-corporation/district-assurance-demo@sha256:<digest>
+```
+
+Or build it yourself (`Dockerfile`, from the repository root of a release tag's checkout, since
+the npm package does not hold `examples/`):
 
 ```sh
 docker build -f examples/reference-server/Dockerfile -t district-assurance-demo .
