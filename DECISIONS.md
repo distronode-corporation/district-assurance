@@ -747,9 +747,10 @@ and a ledger that refuses it leaves it pending. `removeCall` therefore waits whi
 sender has recorded nothing, for up to a day after the charge was reserved; a sender silent that
 long is taken to have stopped. Holding the record was chosen over a separate store for late
 answers: it needs no new adapter, and the outbox keeps the entry until the host's `flushPending`
-(or a `flushLedger` of the call) appends it. An answer more than a day late, after the record went,
-is appended on its own with no outbox, so a ledger that fails then loses it to the provider's
-records only.
+(or a `flushLedger` of the call) appends it. A readable answer (`charged` or `declined`) more than
+a day late, after the record went, is appended on its own with no outbox, so a ledger that fails
+then leaves it in the provider's records only; a lost or unreadable one adds nothing to the
+`unknown` already on the ledger.
 Nothing is ever sent again.
 **Revisit** when a real provider adapter exists and a host needs charges inside a flow, or needs to
 resume an unknown charge on the call: both want the adapter's idempotency proven against the
