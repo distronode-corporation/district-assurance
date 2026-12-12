@@ -959,7 +959,9 @@ before every text it sends on a consent, and who may revoke from a dashboard.
 
 Whoever holds the ledger could rebuild the whole chain. A signed monthly report
 (`monthlyReport`) counts only a ledger whose listed entries verify from its base and reach its
-head, so the receipt key never signs figures from entries changed in storage (tested).
+head, so an entry changed, dropped or reordered in storage is refused before the receipt key signs
+anything (tested). That is a check of consistency, not of authenticity: a writer who recomputes
+every hash from the change on, head included, passes it, and only an anchor below does not.
 **Control (PRV-9):** `anchorLedger` fixes
 the head in time with a third party, and `verifyAnchor` checks it offline against the host's copy of
 the authority's certificate chain and Rekor's key: an entry an anchor covers cannot change
@@ -1063,7 +1065,9 @@ a PIN digest goes; no subject key) and `subject.erasure_completed`, and a delete
 stored again, so a confirmation still writing when the erase ran cannot bring the values back
 (tested). With the `documents` adapter (the store upload links bring documents into), the export
 lists the documents uploaded to the subject's records, metadata only, and the erase deletes them
-with those records' upload links, used or not, so a link still open brings nothing in (tested).
+with those records' upload links, used or not, so a link still open brings nothing in, and an
+upload already past its claim when the erase runs stores nothing, or has its document deleted once
+stored (tested).
 Without it, uploaded documents are the host's to find and delete, and the export says so. It never changes a ledger entry or a receipt, so the chain and every signature still
 verify (tested).
 
@@ -1277,7 +1281,7 @@ The hash-chained ledger, receipts and consent (`src/prove/`).
 | trace-11 | R | A caller withdraws consent and nothing records it. | `revokeConsent` records a revocation by voice, text or dashboard in the `ConsentStore` and the ledger, once, even after the call is gone. | covered | `engine.test.ts`: "stores each consent, and revokes one by text after the call ended, once, in the ledger"; `engine.test.ts`: "never writes consent.revoked before its consent.recorded, even with the recorded entry still pending" |
 | trace-12 | R | An auditor cannot take the ledger out in a verifiable form. | `exportLedger` writes NDJSON with an ES256-signed trailer and a cursor, and `verifyLedgerExport` detects a changed, removed or replaced entry and a run that does not continue the previous one. | covered | `prove.test.ts`: "yields one canonical entry per line and a signed trailer with the head"; `prove.test.ts`: "detects a changed, removed or replaced entry, and a changed trailer"; `prove.test.ts`: "refuses a run that does not continue the previous one" |
 | trace-13 | R | A call record is removed while ledger entries it holds are still pending, and they are lost with it (a `consent.recorded`). | `removeCall` flushes first and refuses while the outbox is not empty; `flushPending` keeps listing the call until it is. | covered | `call-removal.test.ts`: "refuses while the outbox holds an entry, keeps the call listed for the background flush, and removes it once flushed" |
-| trace-14 | T | A ledger whose stored entries were changed outside the engine is counted into a monthly report, and the receipt key signs the changed figures. | `monthlyReport` verifies the listed entries from the ledger's base and requires them to reach its head before it counts anything. | covered | `report-chain.test.ts`: "refuses a listing whose entries were changed in storage"; `report-chain.test.ts`: "refuses a listing that drops an entry, or stops short of the head" |
+| trace-14 | T | A ledger whose stored entries were changed outside the engine is counted into a monthly report, and the receipt key signs the changed figures. | `monthlyReport` verifies the listed entries from the ledger's base and requires them to reach its head before it counts anything. A writer who recomputes the chain to a new head is caught only by an anchor (trace rows on `anchorLedger`). | covered | `report-chain.test.ts`: "refuses a listing whose entries were changed in storage"; `report-chain.test.ts`: "refuses a listing that drops an entry, or stops short of the head" |
 
 ### Gate
 
@@ -1572,7 +1576,7 @@ Tells the business that someone is locked out, best effort; the ledger stays the
 | notifier-1 | D | A notifier that throws, rejects or hangs blocks the call or the ledger. | Notices go out after the ledger entry, and a failing notifier never blocks either. | covered | `verify-lockout-alerts.test.ts`: "go out only after the ledger entry is written"; `verify-lockout-alerts.test.ts`: "never block the call or the ledger when the notifier throws, rejects or hangs, or the bookkeeping fails" |
 | notifier-2 | I | A notice carries an account number, a phone number or what the caller keyed. | A notice names the counter and its keyed hash, never a value. | covered | `verify-lockout-alerts.test.ts`: "tell the business once per lock, however many attempts and engines it refuses, with the counter and never a value"; `verify-lockout-alerts.test.ts`: "name the calling number by its keyed hash, and tell a wait after a failure as well as a hard lock" |
 | notifier-3 | D | An attacker runs up waits so a hard lock's notice is lost in the noise. | Hard locks' notices are kept apart from waits'. | covered | `verify-lockout-alerts.test.ts`: "keep the hard locks' notices apart from the waits', so waits an attacker runs up never hide a hard lock (review)" |
-| notifier-4 | R | A guesser times the entry that reaches a hard lock with a hang-up or injected content, so the lock is neither in the ledger nor told. | A hard lock an entry reaches is written, and told, whether or not the entry itself counts, naming the counter that entry counted. | covered | `verify-lock-stale.test.ts`: "is written and told when the call ends while the entry is judged"; `verify-lock-stale.test.ts`: "is written on its own when the judge throws on a call that ended while it was judged"; `verify-lock-stale.test.ts`: "names the counter it counted when untrusted content entered and verification restarted on another account while it was judged" |
+| notifier-4 | R | A guesser times the entry that reaches a hard lock with a hang-up or injected content, so the lock is neither in the ledger nor told. | A hard lock an entry reaches is written, and told, whether or not the entry itself counts, naming the counter that entry counted. | covered | `verify-lock-stale.test.ts`: "is written and told when the call ends while the entry is judged"; `verify-lock-stale.test.ts`: "is written on its own when the judge throws on a call that ended while it was judged"; `verify-lock-stale.test.ts`: "names the counter it counted when untrusted content entered and verification restarted on another account while it was judged"; `verify-accessibility.test.ts`: "tells the business of a keypad lock reached by a spoken guess as the keypad's, the counter a member unlocks" |
 
 ### DocumentStore
 
@@ -1582,7 +1586,7 @@ Upload links and the documents they bring in (`createUploadLink`, `acceptUpload`
 | Id | STRIDE | Threat | Control | Status | Proof |
 |---|---|---|---|---|---|
 | documentstore-1 | I | A subject's uploaded documents outlive their erasure, and are missing from their export. | With the adapter, the export lists the documents uploaded to the subject's records (metadata, never bytes), and the erasure deletes them with those records; a store that cannot list or delete is refused when the engine is built; a retried erasure finishes the delete. | covered | `subject-documents.test.ts`: "are listed in the export without their bytes, then erased with their records, and a link open at the erase brings nothing in"; `subject-documents.test.ts`: "is refused when it cannot list or delete a record's documents"; `subject-documents.test.ts`: "are erased by a retried erasure whose document delete failed the first time" |
-| documentstore-2 | T | An upload link still open at the erasure adds a document to a record the business erased. | The erasure deletes the records' upload links, used or not. | covered | `subject-documents.test.ts`: "are listed in the export without their bytes, then erased with their records, and a link open at the erase brings nothing in" |
+| documentstore-2 | T | An upload link still open at the erasure, or an upload already claimed and being scanned or stored, adds a document to a record the business erased. | The erasure deletes the records' upload links, used or not; an upload whose link is gone before its expiry stores nothing, or deletes the record's documents once stored. | covered | `subject-documents.test.ts`: "are listed in the export without their bytes, then erased with their records, and a link open at the erase brings nothing in"; `subject-documents.test.ts`: "stores nothing when the erasure lands while the document is scanned"; `subject-documents.test.ts`: "deletes the document when the erasure lands as it is stored" |
 
 ## Left to the host
 

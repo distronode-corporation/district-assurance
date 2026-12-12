@@ -2114,12 +2114,7 @@ export class Engine {
    * that owes an alert on an engine with no `duressNotifier` is refused (`precondition_failed`).
    */
   async deliverDuressAlerts(callId: string): Promise<number> {
-    // A subject flagged while the duress PIN was on stays flagged after it is turned off, and its
-    // calls still owe alerts: an engine with no adapter to send them says so, never answers 0.
-    if (this.#adapters.duressNotifier === undefined && badge.owedDuressAlerts(await this.#read(callId)).length > 0) {
-      throw new EngineError("precondition_failed", "the call owes a duress alert and the engine has no duressNotifier adapter to send it");
-    }
-    return this.#sendDuressAlerts(callId);
+    return this.#sendDuressAlerts(callId, true);
   }
 
   /**
@@ -2171,13 +2166,20 @@ export class Engine {
    * twice), one send at a time per engine (again after 30 seconds without an answer), taken off the
    * record once acknowledged.
    */
-  async #sendDuressAlerts(callId: string): Promise<number> {
+  async #sendDuressAlerts(callId: string, refuseUnsendable = false): Promise<number> {
     const notifier = this.#adapters.duressNotifier;
+    const owed = badge.owedDuressAlerts(await this.#read(callId));
+    if (notifier === undefined) {
+      // A subject flagged while the duress PIN was on stays flagged after it is turned off, and its
+      // calls still owe alerts: the host's own send is told this engine cannot send them, never 0.
+      if (refuseUnsendable && owed.length > 0) throw new EngineError("precondition_failed", "the call owes a duress alert and the engine has no duressNotifier adapter to send it");
+      return 0;
+    }
     let delivered = 0;
-    for (const alert of badge.owedDuressAlerts(await this.#read(callId))) {
+    for (const alert of owed) {
       const now = this.#clock.now().getTime();
       const held = this.#sending.get(alert.alertId);
-      if (notifier === undefined || (held !== undefined && now - held.since < 30_000)) continue;
+      if (held !== undefined && now - held.since < 30_000) continue;
       const claim = { since: now };
       this.#sending.set(alert.alertId, claim);
       try {

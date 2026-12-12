@@ -651,7 +651,11 @@ is a subject key, and the number's when there is a number.
   failures stay until they leave the window, so a pass on the caller's own account never clears
   failures the line ran up against others. A failure stands, and one that starts a hard lock returns
   `locked: true` and writes `verification.locked`. A judge or verifier that throws leaves its
-  failure counted.
+  failure counted. A hard lock the entry's failure starts is written as `verification.locked` even
+  when the entry itself does not count: its result went stale (the call ended, verification
+  restarted, or untrusted content entered while it was judged) or its judge threw. That entry is
+  its own write after the entry's, on an ended call too, and its notice names the counter the entry
+  counted.
 - Two entries for one subject at once (two callers for one account, on any calls or engines) meet
   this rule too: the first's failure is recorded before it is judged, so it is provisional, but the
   second sees it as a failure and waits (`locked: true`, unjudged, the call's attempt given back,
@@ -678,9 +682,10 @@ is a subject key, and the number's when there is a number.
   appended (by the step's write, or later by `flushLedger`), the engine calls
   `Notifier.lockout({workspaceId, factor, scope, key, hard, until, capped})`: the counter that
   locked (`key` is the subject key, or the number's keyed hash), the factor kind, and when the lock
-  ends; never a value, an account number or a phone number. The call's write reads the key from
-  Badge's part of the call as the entry is saved, and keeps it beside the entry in the outbox, never
-  in the ledger. A lock is told once, on whichever engine refuses it first: its counter's
+  ends; never a value, an account number or a phone number. The counter is the one that locked: for
+  an entered factor's failure, the counter that failure was recorded on (for a shared spoken answer,
+  the keypad's when that one locked); otherwise the call's write reads the key from Badge's part of
+  the call as the entry is saved. It is kept beside the entry in the outbox, never in the ledger. A lock is told once, on whichever engine refuses it first: its counter's
   `notice:<kind>` counter in the `AttemptCounters` store records the lock's end, and a lock ending
   no later than one already told is not told again. A workspace gets at most 20 notices an hour of
   hard locks (`NOTICES_PER_HOUR`, counted under `notice:*`) and, apart, 20 of waits after a failure
@@ -1860,8 +1865,10 @@ its place).
 `monthlyReport({ledger, workspaceId, month, timeZone?})` reads the whole ledger and reports one
 workspace's calendar month. It reads the head and the base first, then the listing, which must
 verify (`verifyChain`) from the base and reach the head, with the head's hash at the head's `seq`;
-otherwise it refuses with `precondition_failed` and counts nothing, so a signed report never
-vouches for entries changed in storage. `month` is `YYYY-MM` read in `timeZone` (an IANA name, `UTC` by
+otherwise it refuses with `precondition_failed` and counts nothing. This catches entries changed,
+dropped or reordered in storage; a writer who recomputes the whole chain from the change on, head
+included, is caught only against an anchor (`anchorLedger`, section 10) or a checkpoint taken
+before the change. `month` is `YYYY-MM` read in `timeZone` (an IANA name, `UTC` by
 default); an entry belongs to the month its `at` falls in, in that zone. An entry belongs to the
 workspace named first in its `eventId` tuple; an entry with no `eventId`, or one that does not
 name a workspace, is counted only in `unattributed` (for its month), never anywhere else. An entry
@@ -3218,7 +3225,10 @@ accept an upload.
   true` is `scan_refused`, and a scanner that throws is `scan_failed`, its error never passed on;
   the document is stored as `{documentId, workspaceId, callId, recordId, contentType, size, digest,
   receivedAt}` with `digest` the SHA-256 hex of the bytes. From the claim on, the link is spent
-  whatever happens.
+  whatever happens. A link that is gone before its expiry was deleted with its record by a subject's
+  erasure: checked once the scan passes (nothing is stored, `link_not_usable`) and again once the
+  document is stored (the record's documents are deleted with `deleteRecordDocuments`, when the
+  store has it, and the answer is `link_not_usable`).
 
 `MemoryDocumentStore` is the reference store. Given to the engine as its `documents` adapter, a
 store must also have `listRecordDocuments(workspaceId, recordIds)` (the records' documents, without

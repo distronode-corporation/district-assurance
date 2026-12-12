@@ -125,7 +125,7 @@ export interface EngineAdapters {
    * those records' upload links, and their export lists them. It must have `listRecordDocuments`
    * and `deleteRecordDocuments`.
    */
-  documents?: DocumentStore;
+  documents?: DocumentStore & Required<Pick<DocumentStore, "listRecordDocuments" | "deleteRecordDocuments">>;
 }
 
 export type AdapterName = keyof EngineAdapters;

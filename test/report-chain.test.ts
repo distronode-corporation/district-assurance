@@ -64,6 +64,18 @@ describe("monthlyReport verifies the chain before it counts", () => {
     await assert.rejects(monthlyReport({ ledger, workspaceId: "ws_test", month: "2026-01" }), rejects("precondition_failed", /does not reach the ledger's head/));
   });
 
+  it("on a ledger pruned to its head, names the base only when it is the head the ledger answers", async () => {
+    const pruned = (head: string) => {
+      const ledger = new MemoryAuditLedger();
+      ledger.base = async () => ({ seq: 3, hash: "a".repeat(64) });
+      ledger.head = async () => ({ seq: 3, hash: head });
+      return ledger;
+    };
+    await assert.rejects(monthlyReport({ ledger: pruned("b".repeat(64)), workspaceId: "ws_test", month: "2026-01" }), rejects("precondition_failed", /does not reach the ledger's head/));
+    const report = await monthlyReport({ ledger: pruned("a".repeat(64)), workspaceId: "ws_test", month: "2026-01" });
+    assert.deepEqual(report.ledger, { seq: 3, hash: "a".repeat(64) });
+  });
+
   it("counts a ledger that verifies, and names its last entry as the point", async () => {
     const ledger = new MemoryAuditLedger();
     await filled(ledger);

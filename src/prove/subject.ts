@@ -16,10 +16,10 @@
 // values, and changing them would break the chain or a signature.
 import { createPublicKey, verify, type JsonWebKey } from "node:crypto";
 
-import type { AttemptCounterKey, AttemptCounters, AuditEntry, ConsentRevocation, ConsentStore, DocumentRecord, DocumentStore, IntakeRecord, ReceiptSigner, RecordStore } from "../core/adapters.ts";
+import type { AttemptCounterKey, AttemptCounters, AuditEntry, ConsentRevocation, ConsentStore, DocumentRecord, IntakeRecord, ReceiptSigner, RecordStore } from "../core/adapters.ts";
 import { canonicalJson } from "../core/canonical.ts";
 import { EngineError } from "../core/errors.ts";
-import type { CallRecord, EngineRuntime } from "../core/runtime.ts";
+import type { CallRecord, EngineAdapters, EngineRuntime } from "../core/runtime.ts";
 import { isObject, unknownKeys } from "../core/shape.ts";
 import type { ConsentRecord } from "./consent.ts";
 import { TRACE, type TraceSlice } from "./trace.ts";
@@ -231,9 +231,9 @@ export async function exportSubject(rt: EngineRuntime, input: SubjectRequest & {
   const marks = await Promise.all(stored.map((r) => records.isIntakeRecordConfirmed(rt.workspaceId, r.recordId)));
   const intakeRecords = stored.filter((_, i) => marks[i]);
   const subject = await records.getSubject(rt.workspaceId, subjectKey);
-  const uploads: DocumentStore | undefined = rt.adapter("documents");
+  const uploads = rt.adapter("documents") as EngineAdapters["documents"];
   // Metadata only, copied field by field: never the bytes, and nothing else a store's row may carry.
-  const documents = (uploads === undefined || intakeRecords.length === 0 ? [] : await uploads.listRecordDocuments!(rt.workspaceId, intakeRecords.map((r) => r.recordId))).map(
+  const documents = (uploads === undefined || intakeRecords.length === 0 ? [] : await uploads.listRecordDocuments(rt.workspaceId, intakeRecords.map((r) => r.recordId))).map(
     (d): DocumentRecord => ({ documentId: d.documentId, workspaceId: d.workspaceId, callId: d.callId, recordId: d.recordId, contentType: d.contentType, size: d.size, digest: d.digest, receivedAt: d.receivedAt }),
   );
   const calls = callsOf(intakeRecords);
@@ -299,8 +299,8 @@ async function carryOut(rt: EngineRuntime, records: RecordStore, subjectKey: str
   const recordIds = entry.detail.recordIds as string[];
   const pinDigest = entry.detail.pinDigest as boolean;
   // The documents first: a record deleted with its documents still stored would leave them unreachable by id.
-  const documents: DocumentStore | undefined = rt.adapter("documents");
-  if (documents !== undefined && recordIds.length > 0) await documents.deleteRecordDocuments!(rt.workspaceId, recordIds);
+  const documents = rt.adapter("documents") as EngineAdapters["documents"];
+  if (documents !== undefined && recordIds.length > 0) await documents.deleteRecordDocuments(rt.workspaceId, recordIds);
   await records.deleteIntakeRecords(rt.workspaceId, recordIds);
   if (pinDigest) await records.deletePinDigest(rt.workspaceId, subjectKey);
   await rt.adapter("ledger").append({

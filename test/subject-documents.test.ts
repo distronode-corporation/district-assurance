@@ -28,8 +28,8 @@ async function filed(t: TestEngine): Promise<{ callId: string; recordId: string 
   return { callId, recordId: record.recordId };
 }
 
-function uploads(t: TestEngine, documents: DocumentStore) {
-  const context = { workspaceId: "ws_test", documents, clock: t.clock, records: t.records, scanner: clean, ids: new SequentialIds() };
+function uploads(t: TestEngine, documents: DocumentStore, scanner: DocumentScanner = clean) {
+  const context = { workspaceId: "ws_test", documents, clock: t.clock, records: t.records, scanner, ids: new SequentialIds() };
   return {
     link: (callId: string, recordId: string) => createUploadLink({ callId, recordId }, context),
     upload: (token: string) => acceptUpload({ token, contentType: "image/jpeg", bytes: JPEG }, context),
@@ -102,6 +102,74 @@ describe("a subject's uploaded documents, with the documents adapter", () => {
     documents.listRecordDocuments = async (w, ids) => (await real(w, ids)).map((d) => ({ ...d, bytes: "/9j/4A", path: "/srv/uploads/x" }));
     const [document] = (await t.engine.exportSubject(request)).body.documents;
     assert.deepEqual(Object.keys(document!).sort(), ["callId", "contentType", "digest", "documentId", "receivedAt", "recordId", "size", "workspaceId"]);
+  });
+});
+
+describe("an upload in flight when its subject is erased", () => {
+  it("stores nothing when the erasure lands while the document is scanned", async () => {
+    const documents = new MemoryDocumentStore();
+    const t = setup({ adapters: { documents } });
+    const { callId, recordId } = await filed(t);
+    const scanner: DocumentScanner = {
+      scan: async () => {
+        await t.engine.eraseSubject(request);
+        return { clean: true };
+      },
+    };
+    const u = uploads(t, documents, scanner);
+    assert.deepEqual(await u.upload((await u.link(callId, recordId)).token), { ok: false, reason: "link_not_usable" });
+    assert.deepEqual(documents.documents(), []);
+  });
+
+  it("deletes the document when the erasure lands as it is stored", async () => {
+    const documents = new MemoryDocumentStore();
+    const t = setup({ adapters: { documents } });
+    const { callId, recordId } = await filed(t);
+    const put = documents.putDocument.bind(documents);
+    documents.putDocument = async (document, bytes) => {
+      await put(document, bytes);
+      await t.engine.eraseSubject(request);
+    };
+    const u = uploads(t, documents);
+    assert.deepEqual(await u.upload((await u.link(callId, recordId)).token), { ok: false, reason: "link_not_usable" });
+    assert.deepEqual(documents.documents(), []);
+  });
+
+  it("still stores a document whose link expired and was purged while it was scanned: only an erasure removes a live link", async () => {
+    const documents = new MemoryDocumentStore();
+    const t = setup({ adapters: { documents } });
+    const { callId, recordId } = await filed(t);
+    const scanner: DocumentScanner = {
+      scan: async () => {
+        t.clock.advance(31 * 60_000);
+        await documents.purgeExpiredUploadLinks("ws_test", t.clock.now().toISOString());
+        return { clean: true };
+      },
+    };
+    const u = uploads(t, documents, scanner);
+    assert.equal((await u.upload((await u.link(callId, recordId)).token)).ok, true);
+    assert.equal(documents.documents().length, 1);
+  });
+
+  it("refuses on a standalone store that cannot delete by record, when the link was removed as the document was stored", async () => {
+    const store = new MemoryDocumentStore();
+    const t = setup();
+    const { callId, recordId } = await filed(t);
+    const links = new Map<string, Awaited<ReturnType<DocumentStore["getUploadLink"]>>>();
+    let stored = false;
+    const standalone: DocumentStore = {
+      putUploadLink: (link) => store.putUploadLink(link),
+      getUploadLink: async (w, hash) => (stored ? null : store.getUploadLink(w, hash).then((l) => (links.set(hash, l), l))),
+      claimUploadLink: (w, hash, at) => store.claimUploadLink(w, hash, at),
+      purgeExpiredUploadLinks: (w, now) => store.purgeExpiredUploadLinks(w, now),
+      putDocument: async (document, bytes) => {
+        await store.putDocument(document, bytes);
+        stored = true;
+      },
+    };
+    const u = uploads(t, standalone);
+    assert.deepEqual(await u.upload((await u.link(callId, recordId)).token), { ok: false, reason: "link_not_usable" });
+    assert.equal(links.size, 1);
   });
 });
 

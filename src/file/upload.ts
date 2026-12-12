@@ -168,6 +168,12 @@ export async function acceptUpload(
     return { ok: false, reason: "scan_failed" };
   }
   if (scan?.clean !== true) return { ok: false, reason: "scan_refused" };
+  // A subject's erasure deletes its records' links, used or not (`deleteRecordDocuments`), while an
+  // expired link is only ever purged after its expiry. A link gone before it expires was erased
+  // with its record: nothing is stored for it, and a document stored as the erasure ran is deleted.
+  const erased = async (): Promise<boolean> =>
+    (await context.documents.getUploadLink(context.workspaceId, link.tokenHash)) === null && context.clock.now().getTime() < Date.parse(link.expiresAt);
+  if (await erased()) return { ok: false, reason: "link_not_usable" };
   const document: DocumentRecord = {
     documentId,
     workspaceId: context.workspaceId,
@@ -179,6 +185,10 @@ export async function acceptUpload(
     receivedAt: now,
   };
   await context.documents.putDocument(document, bytes);
+  if (await erased()) {
+    await context.documents.deleteRecordDocuments?.(context.workspaceId, [link.recordId]);
+    return { ok: false, reason: "link_not_usable" };
+  }
   return { ok: true, document };
 }
 

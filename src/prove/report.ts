@@ -169,8 +169,9 @@ export async function monthlyReport(input: { ledger: AuditLedger; workspaceId: s
   // whose stored entries were changed is never counted or signed.
   const chain = verifyChain(entries, base);
   if (!chain.ok) throw new EngineError("precondition_failed", `monthlyReport: the ledger chain does not verify at seq ${chain.seq}`);
-  const atHead = entries.find((e) => e.seq === head.seq);
-  if (chain.head.seq < head.seq || (head.seq > base.seq && atHead!.hash !== head.hash)) {
+  // The hash the listing holds at the head's seq: the base's when the ledger holds no entry above it.
+  const atHead = head.seq === base.seq ? base.hash : entries.find((e) => e.seq === head.seq)?.hash;
+  if (chain.head.seq < head.seq || atHead !== head.hash) {
     throw new EngineError("precondition_failed", "monthlyReport: the ledger listing does not reach the ledger's head");
   }
   // The point the report names is the last entry it read, or the base a ledger pruned to its head
