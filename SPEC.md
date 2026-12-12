@@ -653,10 +653,12 @@ is a subject key, and the number's when there is a number.
   `locked: true` and writes `verification.locked`. A judge or verifier that throws leaves its
   failure counted. A hard lock the entry's failure starts is written as `verification.locked` even
   when the entry itself does not count: its result went stale (the call ended, verification
-  restarted, or untrusted content entered while it was judged) or its judge threw, and when another
-  attempt locked a later counter (the number) before this one was judged, so it is refused unjudged
-  (a callback request too). That entry is its own write after the entry's, on an ended call too,
-  and its notice names the counter the entry counted.
+  restarted, or untrusted content entered while it was judged) or its judge threw. That entry is
+  its own write after the entry's, on an ended call too, and its notice names the counter the entry
+  counted. When another attempt locked a later counter (the number) before this one was judged, the
+  entry is refused unjudged, and a hard lock its failure already started on an earlier counter is
+  written too: for a factor entry as its own write before the refusal's, naming that counter; for a
+  callback request in the refusal's write, beside `verification.callback_finished`.
 - Two entries for one subject at once (two callers for one account, on any calls or engines) meet
   this rule too: the first's failure is recorded before it is judged, so it is provisional, but the
   second sees it as a failure and waits (`locked: true`, unjudged, the call's attempt given back,
