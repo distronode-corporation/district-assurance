@@ -1027,10 +1027,12 @@ export async function submitFactor(rt: EngineRuntime, module: BadgeModule, callI
   }
   // A duress PIN entry flags its subject, even a stale one: durable and hidden, before the visible reset.
   if (pinDuress) await flagDuressUnlessCleared(counters, rt.workspaceId, current.subjectKey!, clears);
-  // A stale entry's failure stays counted across calls, as for any entry that was not accepted, and
-  // a hard lock it reached stands: written on its own, as the applied entry's write would have.
+  // A stale entry's attempt stays counted across calls, as for any entry that was not accepted (a
+  // pass too: its cleanup is owed only once saved), and a hard lock it reached stands: written on
+  // its own, as the applied entry's write would have.
   if (stale !== null) {
-    if (hard !== null) await noteHardLock(rt, callId, kind, hard, lockCounter(hard));
+    const locked = hardLock();
+    if (locked !== null) await noteHardLock(rt, callId, kind, locked, lockCounter(locked));
     throw stale;
   }
   // Only once the result is saved: a write that failed after saving it (the ledger) still owes the

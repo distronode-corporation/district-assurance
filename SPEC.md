@@ -3202,8 +3202,9 @@ accept an upload.
   (`invalid_input`) an empty id, a locale not in `SUPPORTED_LOCALES`, `allowedTypes` that is empty,
   repeats a type or names one outside `image/jpeg`, `image/png`, `application/pdf`, and a
   `maxBytes` outside 1 to 26,214,400 (25 MiB); defaults are every type and 10 MiB. It refuses
-  (`precondition_failed`) a record the `RecordStore` does not have or that another call confirmed.
-  It returns `{token, expiresAt, allowedTypes, maxBytes}`: the token is `upl_` and 32 random bytes
+  (`precondition_failed`) a record the `RecordStore` does not have or that another call confirmed,
+  and one an erasure deleted while the link was stored (read again after the store; the link is
+  then deleted with `deleteRecordDocuments`, when the store has it). It returns `{token, expiresAt, allowedTypes, maxBytes}`: the token is `upl_` and 32 random bytes
   in base64url, and expires 30 minutes (`UPLOAD_LINK_TTL_SECONDS`) after creation.
 - The store keeps `{workspaceId, tokenHash, callId, recordId, locale, allowedTypes, maxBytes,
   createdAt, expiresAt, usedAt}`, where `tokenHash` is the SHA-256 hex of the token. The token is
@@ -3430,7 +3431,8 @@ last confirmed record (refused with `precondition_failed` while one of the subje
 still being filed on a call; a call record that is gone is skipped), appends `subject.erased` under
 the next number, deletes the documents uploaded to the records with the records' upload links, used
 or not (`DocumentStore.deleteRecordDocuments`, with the engine's `documents` adapter), then the
-records and the PIN digest, then appends `subject.erasure_completed`. A
+records, then the records' documents and links once more (one an upload stored meanwhile), then the
+PIN digest, then appends `subject.erasure_completed`. A
 later erasure (for example of a PIN digest the host put back) gets an entry of its own; two erasures
 at once append one plan, and both carry it out. On a ledger pruned below an erasure's entries the
 numbering starts again at 0, and a number whose keyed id the prune spent is taken all the same

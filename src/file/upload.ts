@@ -80,7 +80,8 @@ export function isDocumentType(value: unknown): value is DocumentType {
 /**
  * Creates a link for one confirmed record of one call and returns its token. Refuses
  * (`invalid_input`) bad types, a bad size cap or a bad locale, and (`precondition_failed`) a record
- * the store does not have or that another call confirmed.
+ * the store does not have or that another call confirmed, or that was erased as the link was stored
+ * (the link is then deleted with the record's documents, when the store can).
  */
 export async function createUploadLink(input: UploadLinkInput, context: UploadContext & { records: RecordStore }): Promise<UploadLink> {
   // Read once: the record checked against the call is the one the link is bound to.
@@ -120,6 +121,11 @@ export async function createUploadLink(input: UploadLinkInput, context: UploadCo
     usedAt: null,
   });
   if (!stored) throw new EngineError("conflict", "upload link: the store already has this token");
+  // A subject's erasure that deleted the record while the link was stored: the link goes with it.
+  if ((await context.records.getIntakeRecord(context.workspaceId, recordId)) === null) {
+    await context.documents.deleteRecordDocuments?.(context.workspaceId, [recordId]);
+    throw new EngineError("precondition_failed", "upload link: the record is not a confirmed record of this call");
+  }
   return { token, expiresAt, allowedTypes, maxBytes };
 }
 

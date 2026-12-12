@@ -13,7 +13,7 @@ import { MemorySessionStore } from "../src/core/session-store.ts";
 import { numberKeyFor } from "../src/verify/counters.ts";
 import { subjectKeyFor } from "../src/verify/knowledge.ts";
 import { FakeNotifier, TEST_KNOWLEDGE_KEY, type TestEngine } from "../src/testing/index.ts";
-import { ACCOUNT, rejects, setup, testConfig } from "./helpers.ts";
+import { ACCOUNT, PIN, rejects, setup, testConfig } from "./helpers.ts";
 
 const SUBJECT = subjectKeyFor(TEST_KNOWLEDGE_KEY, ACCOUNT);
 const WRONG = "0000";
@@ -73,6 +73,19 @@ describe("a hard lock reached by an entry that does not count", () => {
       [["pin", "subject", SUBJECT, true]],
     );
     assert.deepEqual(await t.engine.submitPin(await verifying(t), WRONG), { matched: false, locked: true }, "the lock holds");
+  });
+
+  it("is written and told for a right PIN whose call ended while it was judged, whose attempt stays counted", async () => {
+    const t = oneStrike();
+    const callId = await verifying(t);
+    duringJudge(t, async () => void (await t.engine.endCall(callId)));
+    await assert.rejects(t.engine.submitPin(callId, PIN), rejects("invalid_transition"));
+    await settle();
+    assert.deepEqual(await locks(t), [{ callId, detail: { kind: "pin", scope: "subject", hard: true, until: "2026-01-02T00:00:00.000Z" } }]);
+    assert.deepEqual(
+      t.notifier.notices.map((n) => [n.factor, n.scope, n.key, n.hard]),
+      [["pin", "subject", SUBJECT, true]],
+    );
   });
 
   it("names the counter it counted when untrusted content entered and verification restarted on another account while it was judged", async () => {

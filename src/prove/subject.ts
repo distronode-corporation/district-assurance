@@ -299,9 +299,15 @@ async function carryOut(rt: EngineRuntime, records: RecordStore, subjectKey: str
   const recordIds = entry.detail.recordIds as string[];
   const pinDigest = entry.detail.pinDigest as boolean;
   // The documents first: a record deleted with its documents still stored would leave them unreachable by id.
+  // And again once the records are gone: a link or document an upload stored between the two is
+  // deleted by the second, and one stored after it finds its record or link gone and deletes itself.
   const documents = rt.adapter("documents") as EngineAdapters["documents"];
-  if (documents !== undefined && recordIds.length > 0) await documents.deleteRecordDocuments(rt.workspaceId, recordIds);
+  const deleteDocuments = async (): Promise<void> => {
+    if (documents !== undefined && recordIds.length > 0) await documents.deleteRecordDocuments(rt.workspaceId, recordIds);
+  };
+  await deleteDocuments();
   await records.deleteIntakeRecords(rt.workspaceId, recordIds);
+  await deleteDocuments();
   if (pinDigest) await records.deletePinDigest(rt.workspaceId, subjectKey);
   await rt.adapter("ledger").append({
     eventId: await erasureEventId(rt, subjectKey, n, "subject.erasure_completed"),

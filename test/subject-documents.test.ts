@@ -135,6 +135,55 @@ describe("an upload in flight when its subject is erased", () => {
     assert.deepEqual(documents.documents(), []);
   });
 
+  it("deletes a link stored as the erasure deletes the record, and refuses it", async () => {
+    const documents = new MemoryDocumentStore();
+    const t = setup({ adapters: { documents } });
+    const { callId, recordId } = await filed(t);
+    const put = documents.putUploadLink.bind(documents);
+    documents.putUploadLink = async (link) => {
+      const stored = await put(link);
+      await t.engine.eraseSubject(request);
+      return stored;
+    };
+    await assert.rejects(uploads(t, documents).link(callId, recordId), rejects("precondition_failed"));
+    assert.deepEqual(documents.links(), []);
+  });
+
+  it("deletes a link stored after the erasure deleted the record's documents but before its records", async () => {
+    const documents = new MemoryDocumentStore();
+    const t = setup({ adapters: { documents } });
+    const { callId, recordId } = await filed(t);
+    const u = uploads(t, documents);
+    let token = "";
+    const real = t.records.deleteIntakeRecords.bind(t.records);
+    t.records.deleteIntakeRecords = async (w, ids) => {
+      token = (await u.link(callId, recordId)).token;
+      return real(w, ids);
+    };
+    await t.engine.eraseSubject(request);
+    assert.notEqual(token, "");
+    assert.deepEqual(documents.links(), []);
+    assert.deepEqual(await u.upload(token), { ok: false, reason: "link_not_usable" });
+  });
+
+  it("refuses a link on a standalone store that cannot delete by record, when the record was erased as it was stored", async () => {
+    const store = new MemoryDocumentStore();
+    const t = setup();
+    const { callId, recordId } = await filed(t);
+    const standalone: DocumentStore = {
+      putUploadLink: async (link) => {
+        const stored = await store.putUploadLink(link);
+        await t.records.deleteIntakeRecords("ws_test", [recordId]);
+        return stored;
+      },
+      getUploadLink: (w, hash) => store.getUploadLink(w, hash),
+      claimUploadLink: (w, hash, at) => store.claimUploadLink(w, hash, at),
+      purgeExpiredUploadLinks: (w, now) => store.purgeExpiredUploadLinks(w, now),
+      putDocument: (document, bytes) => store.putDocument(document, bytes),
+    };
+    await assert.rejects(uploads(t, standalone).link(callId, recordId), rejects("precondition_failed"));
+  });
+
   it("still stores a document whose link expired and was purged while it was scanned: only an erasure removes a live link", async () => {
     const documents = new MemoryDocumentStore();
     const t = setup({ adapters: { documents } });
