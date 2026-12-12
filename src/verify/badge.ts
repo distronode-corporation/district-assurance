@@ -914,14 +914,16 @@ export async function submitFactor(rt: EngineRuntime, module: BadgeModule, callI
   const hiddenAfter = hidden === null ? null : await counters.recordFailure(hidden, at.toISOString(), hiddenWindowStart(lockout, at));
   const keypadAfter = hiddenKeypad === null ? null : await counters.recordFailure(hiddenKeypad, at.toISOString(), hiddenWindowStart(lockout, at));
   // A hard lock this failure reached, on the counters across calls or a hidden one: never for a pass, which forgets them.
-  const hardLock = (): Lock | null =>
-    recorded.hard ?? (hiddenAfter === null ? null : hiddenHardLock(lockout, hiddenAfter, at)) ?? (keypadAfter === null ? null : hiddenHardLock(lockout, keypadAfter, at));
+  const keypadHiddenLock = keypadAfter === null ? null : hiddenHardLock(lockout, keypadAfter, at);
+  const hardLock = (): Lock | null => recorded.hard ?? (hiddenAfter === null ? null : hiddenHardLock(lockout, hiddenAfter, at)) ?? keypadHiddenLock;
   // The counter a lock notice names: the one this entry counted that locked (for a shared spoken
   // answer, possibly the keypad's), whatever the call's verification names by the time it is
   // written; a hidden lock (always on the subject, which a hidden counter needs) is named as the
-  // factor's on the subject, as before.
+  // factor's on the subject, the keypad's when the shared keypad's hidden counter locked.
   const lockCounter = (lock: Lock): AttemptCounterKey =>
-    lock === recorded.hard ? recorded.hardKey! : { workspaceId: rt.workspaceId, factor: kind, scope: "subject", key: current.subjectKey! };
+    lock === recorded.hard
+      ? recorded.hardKey!
+      : { workspaceId: rt.workspaceId, factor: lock === keypadHiddenLock ? "keypad_knowledge" : kind, scope: "subject", key: current.subjectKey! };
   const input = { workspaceId: rt.workspaceId, subjectKey: reserved.subjectKey, subject: reserved.subject, entry, hmac: (d: string) => rt.hmac(d), locale: reserved.locale };
   let outcome: PinOutcome;
   try {

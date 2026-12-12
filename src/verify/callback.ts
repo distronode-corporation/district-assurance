@@ -109,6 +109,7 @@ export async function requestCallback(rt: EngineRuntime, callId: string): Promis
     // subject): refused, as any refusal is. What was counted stays counted.
     if (s.callback.status === "void") {
       s.callback = { ...s.callback, status: "refused", lock: null };
+      if (!decided.placed && decided.hard !== null) draft.emit("verification.locked", "code", { kind: CALLBACK, scope: decided.hard.scope, hard: true, until: decided.hard.until });
       draft.emit("verification.callback_finished", "code", { outcome: "refused" });
       return null;
     }
