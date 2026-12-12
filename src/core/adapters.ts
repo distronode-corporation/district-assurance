@@ -700,6 +700,17 @@ export interface DocumentStore {
   /** Removes the workspace's links whose `expiresAt` is at or before `now` (ISO 8601). Returns how many. */
   purgeExpiredUploadLinks(workspaceId: string, now: string): Promise<number>;
   putDocument(document: DocumentRecord, bytes: Uint8Array): Promise<void>;
+  /**
+   * The documents attached to any of these records, without their bytes. Needed when the store is
+   * the engine's `documents` adapter, for a subject's export.
+   */
+  listRecordDocuments?(workspaceId: string, recordIds: readonly string[]): Promise<DocumentRecord[]>;
+  /**
+   * Deletes the documents attached to any of these records, with their bytes, and the records'
+   * upload links, used or not, so a link still open can bring nothing in. Idempotent. Needed when
+   * the store is the engine's `documents` adapter, for a subject's erasure.
+   */
+  deleteRecordDocuments?(workspaceId: string, recordIds: readonly string[]): Promise<void>;
 }
 
 /**

@@ -127,8 +127,13 @@ export interface FetchStripeClientOptions {
   mode: StripeMode;
   /** Default `STRIPE_API_VERSION`; basil in test mode only. */
   apiVersion?: StripeApiVersion;
-  /** Default `https://api.stripe.com`. https only; http only on a loopback host (a test's fake). */
+  /**
+   * Default `https://api.stripe.com`, the only host the key is sent to, over HTTPS on the default
+   * port. The loopback address, over HTTP or HTTPS, only with `allowLoopbackForTests`.
+   */
   apiBase?: string;
+  /** Test only: lets `apiBase` be the loopback address (a local fake of Stripe). Never in production. */
+  allowLoopbackForTests?: boolean;
   /** Default the global `fetch`. */
   fetch?: typeof fetch;
   /** Per request, default 15,000 ms, from 1 to 60,000. */
@@ -136,6 +141,9 @@ export interface FetchStripeClientOptions {
 }
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
+/** The hosts the secret key may be sent to. */
+const STRIPE_HOSTS: ReadonlySet<string> = new Set(["api.stripe.com"]);
+const BASE_REFUSED = "apiBase must be https://api.stripe.com (the loopback address only with allowLoopbackForTests)";
 const PATH_ID = /^[A-Za-z0-9_]{1,255}$/;
 const STRIPE_WORD = /^[a-z0-9_]{1,64}$/;
 /** Anything shaped like a key or a webhook secret is never kept, in any field. */
@@ -143,14 +151,19 @@ const KEY_LIKE = /^(?:sk|rk|pk|whsec)_/i;
 /** The most network retries a read honours. */
 const MAX_READ_RETRIES = 2;
 
-/** The base the key is sent to: https, or http on a loopback host; no credentials in it. */
-function checkedBase(apiBase: string): URL {
-  if (!URL.canParse(apiBase)) throw new TypeError("apiBase must be https (http only on a loopback host)");
+/**
+ * The base the key is sent to: Stripe's own API host over https on the default port, or the
+ * loopback address when a test allows it; no credentials in it. The key goes wherever the base
+ * points, so a mistyped or configured host never receives it.
+ */
+function checkedBase(apiBase: string, allowLoopback: boolean): URL {
+  if (!URL.canParse(apiBase)) throw new TypeError(BASE_REFUSED);
   const url = new URL(apiBase);
   // No credentials in it: fetch refuses such a URL and quotes it, password and all, in its error.
   if (url.username !== "" || url.password !== "") throw new TypeError("apiBase carries no credentials");
-  if (url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK.has(url.hostname))) return url;
-  throw new TypeError("apiBase must be https (http only on a loopback host)");
+  if (url.protocol === "https:" && STRIPE_HOSTS.has(url.hostname) && url.port === "") return url;
+  if (allowLoopback && LOOPBACK.has(url.hostname) && (url.protocol === "http:" || url.protocol === "https:")) return url;
+  throw new TypeError(BASE_REFUSED);
 }
 
 function pathId(id: string): string {
@@ -166,10 +179,10 @@ function pathId(id: string): string {
  */
 export function fetchStripeClient(key: string, options: FetchStripeClientOptions): StripeClientLike {
   // Each option read once: a getter answering differently later cannot move the key elsewhere.
-  const { mode, apiVersion, apiBase, fetch: doFetch, timeoutMs } = options;
+  const { mode, apiVersion, apiBase, allowLoopbackForTests, fetch: doFetch, timeoutMs } = options;
   assertStripeKey(key, mode);
   const version = checkedApiVersion(mode, apiVersion);
-  const base = checkedBase(apiBase ?? "https://api.stripe.com");
+  const base = checkedBase(apiBase ?? "https://api.stripe.com", allowLoopbackForTests === true);
   if (timeoutMs !== undefined && !(Number.isInteger(timeoutMs) && timeoutMs >= 1 && timeoutMs <= 60_000)) {
     throw new TypeError("timeoutMs must be a whole number of milliseconds from 1 to 60000");
   }

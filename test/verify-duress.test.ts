@@ -265,9 +265,10 @@ describe("Duress PIN: the notifier", () => {
     assert.equal(await t.engine.deliverDuressAlerts(callId), 0);
     assert.equal(tries, 4, "after the entry, the next write, flushLedger and the sweep");
     assert.equal((await badgeOf(t, callId)).duressAlerts!.length, 1, "still owed");
-    // An engine without a notifier (a config without the duress PIN) leaves it owed for one that has one.
+    // An engine without a notifier (a config without the duress PIN) says it cannot send it, and leaves it owed for one that has one.
     const other = createTestEngine({ config: testConfig(), clock: t.clock, ids: t.ids, adapters: { sessions: t.sessions, records: t.records, ledger: t.ledger } });
-    assert.equal(await other.engine.deliverDuressAlerts(callId), 0);
+    await assert.rejects(other.engine.deliverDuressAlerts(callId), rejects("precondition_failed", /no duressNotifier/));
+    assert.equal((await badgeOf(t, callId)).duressAlerts!.length, 1, "still owed");
     down = false;
     assert.equal(await t.engine.deliverDuressAlerts(callId), 1);
     assert.equal(await t.engine.deliverDuressAlerts(callId), 0, "acknowledged once");

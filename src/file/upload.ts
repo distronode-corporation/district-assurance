@@ -245,6 +245,18 @@ export class MemoryDocumentStore implements DocumentStore {
     this.#documents.push({ document: structuredClone(document), bytes: Uint8Array.from(bytes) });
   }
 
+  async listRecordDocuments(workspaceId: string, recordIds: readonly string[]): Promise<DocumentRecord[]> {
+    const wanted = new Set(recordIds);
+    return this.#documents.filter(({ document }) => document.workspaceId === workspaceId && wanted.has(document.recordId)).map(({ document }) => structuredClone(document));
+  }
+
+  async deleteRecordDocuments(workspaceId: string, recordIds: readonly string[]): Promise<void> {
+    const wanted = new Set(recordIds);
+    const attached = (item: { workspaceId: string; recordId: string }): boolean => item.workspaceId === workspaceId && wanted.has(item.recordId);
+    for (const [key, link] of this.#links) if (attached(link)) this.#links.delete(key);
+    for (let i = this.#documents.length - 1; i >= 0; i--) if (attached(this.#documents[i]!.document)) this.#documents.splice(i, 1);
+  }
+
   /** Every stored link, copied: what a breach of this store would expose. */
   links(): UploadLinkRecord[] {
     return [...this.#links.values()].map((link) => structuredClone(link));

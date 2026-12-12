@@ -17,6 +17,7 @@ import type {
   CarrierSignals,
   CodeStore,
   ConsentStore,
+  DocumentStore,
   DuressNotifier,
   EmailSender,
   IdentityProvider,
@@ -118,6 +119,13 @@ export interface EngineAdapters {
   consents?: ConsentStore;
   /** A time-stamp authority, or a public log plus one, for `anchorLedger` (PRV-9). */
   anchor?: Anchor;
+  /**
+   * The store upload links bring documents into (`createUploadLink`, `acceptUpload`), when the host
+   * takes uploads: a subject's erasure then deletes the documents attached to their records, with
+   * those records' upload links, and their export lists them. It must have `listRecordDocuments`
+   * and `deleteRecordDocuments`.
+   */
+  documents?: DocumentStore;
 }
 
 export type AdapterName = keyof EngineAdapters;
@@ -200,8 +208,10 @@ export interface CallDraft {
   /**
    * Queues a ledger entry, written once the change is saved. With `tag` (a PIN outcome, VER-12) the
    * entry gets a `tag` field, an HMAC of its event id and that outcome; the outcome is never saved.
+   * With `counter`, a `verification.locked` entry's lock notice names that counter, not the one the
+   * call's verification names now (never in the ledger).
    */
-  emit(name: EngineEventName, actor: Actor, detail: { [key: string]: JsonValue }, tag?: string): void;
+  emit(name: EngineEventName, actor: Actor, detail: { [key: string]: JsonValue }, tag?: string, counter?: AttemptCounterKey): void;
   /** The flow step the call is on, or null when no flow is running. */
   step(): FlowStep | null;
 }

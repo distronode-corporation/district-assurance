@@ -6,6 +6,7 @@
 import type { AttemptCounters, SessionStore } from "../core/adapters.ts";
 import type { EngineAdapters } from "../core/runtime.ts";
 import { MemorySessionStore } from "../core/session-store.ts";
+import { TEST_KNOWLEDGE_KEY, allowTestKnowledgeKey } from "../core/test-key.ts";
 import { createEngine, type Engine, type EngineOptions } from "../engine.ts";
 import { MemoryAuditLedger } from "../prove/ledger.ts";
 import {
@@ -29,7 +30,11 @@ import {
 export * from "./contracts.ts";
 export * from "./fakes.ts";
 
-export const TEST_KNOWLEDGE_KEY = "test-knowledge-key-not-a-secret";
+/**
+ * The knowledge key `createTestEngine` uses. It is published, so `createEngine` refuses it: only
+ * an engine `createTestEngine` builds takes it.
+ */
+export { TEST_KNOWLEDGE_KEY };
 
 export interface TestEngine {
   engine: Engine;
@@ -107,6 +112,6 @@ export function createTestEngine(options: TestEngineOptions = {}): TestEngine {
   } as EngineAdapters;
   if (overrides.sessions !== undefined) parts.sessions = overrides.sessions;
   if (overrides.counters !== undefined) parts.counters = overrides.counters;
-  const engine = createEngine({ workspaceId: "ws_test", knowledgeKey: TEST_KNOWLEDGE_KEY, clock: parts.clock, ids: parts.ids, ...rest, adapters });
+  const engine = createEngine(allowTestKnowledgeKey({ workspaceId: "ws_test", knowledgeKey: TEST_KNOWLEDGE_KEY, clock: parts.clock, ids: parts.ids, ...rest, adapters }));
   return { engine, ...parts };
 }

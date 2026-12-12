@@ -214,7 +214,18 @@ export async function intakeReadBack(rt: EngineRuntime, callId: string): Promise
   const s = record.modules[DOSSIER] as unknown as DossierSlice | undefined;
   if (s === undefined) throw new EngineError("module_disabled", `${DOSSIER} was off when this call started`);
   if (s.intake === null) throw new EngineError("invalid_transition", "no intake is open on this call");
-  return buildReadBack(s.intake.form, s.intake.values, record.locale);
+  const readBack = buildReadBack(s.intake.form, s.intake.values, record.locale);
+  return { ...readBack, digest: await keyedReadBackDigest(rt, callId, readBack.digest) };
+}
+
+/**
+ * The digest a host gets for a read-back, and passes back to `confirmIntake`: the plain digest
+ * (`buildReadBack`, which covers every value, a sensitive one in the clear) keyed under the
+ * knowledge key and bound to the call, so a digest a host logs or keeps never lets anyone test
+ * guesses at a sensitive value.
+ */
+async function keyedReadBackDigest(rt: EngineRuntime, callId: string, plain: string): Promise<string> {
+  return rt.hmac(canonicalJson(["intake.read_back", callId, plain]));
 }
 
 /**
@@ -306,6 +317,10 @@ export async function confirmIntake(
   const readKey = subjectOf(call);
   const seen = readKey === null ? 0 : await records.subjectErasures(rt.workspaceId, readKey);
   const open = before?.intake ?? null;
+  // The keyed digest of the open draft as read here, taken before the write (the knowledge HMAC is
+  // asynchronous): the write files the draft only while it still reads back to the same plain digest.
+  const plainHeard = open === null ? null : buildReadBack(open.form, open.values, call.locale).digest;
+  const keyedHeard = plainHeard === null ? null : await keyedReadBackDigest(rt, callId, plainHeard);
   let prepared: { recordId: string; form: string; shown: string; covered: Record<string, FieldValue> } | null = null;
   if (open !== null && open.filing === null) {
     const recordId = rt.ids.next("rec");
@@ -326,8 +341,10 @@ export async function confirmIntake(
     if (!VOICE_CONFIRM_LOCALES.has(draft.record.locale) && confirmedBy === "voice") {
       throw new EngineError("precondition_failed", "a Spanish call confirms its read-back on the keypad (confirmedBy keypad)");
     }
+    // The keyed digest is of the draft as read above: a draft changed since is confirmed again.
     const heard = buildReadBack(intake.form, intake.values, draft.record.locale).digest;
-    if (typeof readBack !== "string" || !hexDigestsEqual(readBack, heard)) {
+    if (heard !== plainHeard) throw new EngineError("conflict", "the draft changed while it was being filed; confirm again");
+    if (typeof readBack !== "string" || !hexDigestsEqual(readBack, keyedHeard!)) {
       throw new EngineError("precondition_failed", "the draft changed since the caller heard its read-back; read it back again");
     }
     // Checked again before a reserved filing resumes too: a step-up rule raised since the

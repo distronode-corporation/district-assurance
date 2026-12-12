@@ -396,7 +396,9 @@ longer than the window); `MemoryCodeStore` is the reference.
 ## 5. Keypad knowledge and spoken answers
 
 - The knowledge key (`EngineOptions.knowledgeKey`) is its bytes, at least 16 (a string or a
-  `Uint8Array`; anything else is `invalid_input` when the engine is built), or an opaque
+  `Uint8Array`; anything else is `invalid_input` when the engine is built; so is the published
+  `TEST_KNOWLEDGE_KEY` of `district-assurance/testing`, as a string or as bytes, on any engine
+  `createTestEngine` did not build), or an opaque
   `KnowledgeHmac` function, `async (data) => HMAC-SHA256(key, UTF-8 data)` as 64 lower-case hex,
   which can call a key management service so the key never enters the engine's process. It is
   asynchronous, the same shape as a plug-in's `hmac`, and the engine's own hashing (subject keys,
@@ -948,7 +950,9 @@ A second PIN that an owner made to call under pressure enters instead of the PIN
   owes, off the response path (after the reply), and takes the alert off the record once `notify`
   resolves. An alert stays owed until then, and is sent again on the next write, `flushLedger` or
   `deliverDuressAlerts(callId)` (the host's sweep, which waits and answers how many were
-  acknowledged), or `sweepAlerts()`, which finds the calls without their ids through the optional
+  acknowledged; on an engine with no `duressNotifier`, a call that owes an alert is refused with
+  `precondition_failed`, since a subject flagged while `pin.duress` was on stays flagged after it is
+  turned off), or `sweepAlerts()`, which finds the calls without their ids through the optional
   `SessionStore.listCallsOwingAlerts(workspaceId)` (the calls whose record has `owesAlerts: true`;
   `precondition_failed` without it) and answers `{sent, failed}`: the calls that owe nothing now,
   and those that still owe one or could not be read (a listed call the store cannot read, or no
@@ -1854,7 +1858,10 @@ its place).
 ### Monthly reports
 
 `monthlyReport({ledger, workspaceId, month, timeZone?})` reads the whole ledger and reports one
-workspace's calendar month. `month` is `YYYY-MM` read in `timeZone` (an IANA name, `UTC` by
+workspace's calendar month. It reads the head and the base first, then the listing, which must
+verify (`verifyChain`) from the base and reach the head, with the head's hash at the head's `seq`;
+otherwise it refuses with `precondition_failed` and counts nothing, so a signed report never
+vouches for entries changed in storage. `month` is `YYYY-MM` read in `timeZone` (an IANA name, `UTC` by
 default); an entry belongs to the month its `at` falls in, in that zone. An entry belongs to the
 workspace named first in its `eventId` tuple; an entry with no `eventId`, or one that does not
 name a workspace, is counted only in `unattributed` (for its month), never anywhere else. An entry
@@ -1993,12 +2000,16 @@ oui ou appuyez sur le 1 pour confirmer." / "¿Es correcto? Oprima el 1 para conf
 only: Spanish spoken answers are refused until a reviewed vocabulary exists, so a yes/no field takes
 no "sí" and a Spanish call's read-back is confirmed with `confirmedBy: "keypad"`). Every string code
 builds exists in every locale (`LOCALES`), and a parity test fails when one is missing or copies
-another locale's. A sensitive field's value is never in the read-back, its text or its lines. The
-`digest` is `SHA-256(canonicalJson({v: 1, locale, text, record}))`, where `record` is the record
-digest of the values that would be filed (section 12), so a change to any of them, a sensitive one
-included, changes it. `intakeReadBack(callId)` builds the read-back of the open draft in the call's
-locale. `confirmIntake(callId, {confirmedBy, readBack})` takes the digest of the read-back the
-caller heard, and refuses with `precondition_failed` unless the draft reads back to that digest now.
+another locale's. A sensitive field's value is never in the read-back, its text or its lines.
+`buildReadBack`'s `digest` is `SHA-256(canonicalJson({v: 1, locale, text, record}))`, where
+`record` is the record digest of the values that would be filed (section 12), so a change to any
+of them, a sensitive one included, changes it. It is unkeyed, and not for a host to keep.
+`intakeReadBack(callId)` builds the read-back of the open draft in the call's locale, with `digest`
+keyed: `HMAC-SHA256(knowledgeKey, canonicalJson(["intake.read_back", callId, plain]))`, `plain`
+being `buildReadBack`'s digest, so a digest a host logs lets no one test guesses at a sensitive
+value. `confirmIntake(callId, {confirmedBy, readBack})` takes that digest of the read-back the
+caller heard, and refuses with `precondition_failed` unless the draft reads back to that digest now
+(`conflict` when the draft changed between the digest taken for the comparison and the write).
 
 `startIntake(callId, formId)` names the form, and the draft keeps the form as it was then, so a
 config change mid-intake never changes what is filed; a call also keeps the forms (and Trace the
@@ -3209,7 +3220,11 @@ accept an upload.
   receivedAt}` with `digest` the SHA-256 hex of the bytes. From the claim on, the link is spent
   whatever happens.
 
-`MemoryDocumentStore` is the reference store. The reference server, given `uploads`, serves `GET
+`MemoryDocumentStore` is the reference store. Given to the engine as its `documents` adapter, a
+store must also have `listRecordDocuments(workspaceId, recordIds)` (the records' documents, without
+bytes) and `deleteRecordDocuments(workspaceId, recordIds)` (their documents and upload links,
+idempotent), else the engine is not built (`invalid_input`); a subject's export lists them and an
+erasure deletes them (section 26). The reference server, given `uploads`, serves `GET
 /u/:token` (the upload page, in the link's language or `?lang=en|fr`, with a switch to the other)
 and `POST /u/:token` (a `multipart/form-data` body with a part named `file`, read up to the link's
 `maxBytes` plus 16 KiB). Answers: 201 received (the page gives the document's id as a reference),
@@ -3352,6 +3367,7 @@ the reservation is refused with `conflict`, to be confirmed again.
     "pinDigestOnFile": true,
     "consents": [{ "consentId": "...", "callId": "...", "subjectKey": "<64 hex>", "purpose": "...", "answer": "yes", "...": "..." }],
     "revocations": [{ "consentId": "...", "via": "text", "at": "..." }],
+    "documents": [{ "documentId": "...", "recordId": "...", "contentType": "image/jpeg", "size": 1024, "digest": "...", "...": "..." }],
     "calls": ["..."],
     "ledgerEntries": [{ "seq": 12, "hash": "...", "event": "intake.confirmed", "callId": "..." }],
     "receipts": [{ "receiptId": "...", "callId": "..." }],
@@ -3374,6 +3390,9 @@ the reservation is refused with `conflict`, to be confirmed again.
   consent keeps its original answer; `revocations` holds the revocation the `ConsentStore` keeps for
   each listed consent (by `consentId`), so a yes since withdrawn reads as withdrawn. Without a
   `ConsentStore` nothing can be revoked and the list is empty.
+- `documents` are the documents uploaded to those records (section 22), as the engine's `documents`
+  adapter lists them (`DocumentStore.listRecordDocuments`), each as its `DocumentRecord` fields and
+  never its bytes; empty without the adapter, which `limits` says.
 - `ledgerEntries` are this workspace's entries (by the workspace in their `eventId`) whose
   `detail.recordId`, `detail.consentId` or `detail.receiptId` names one of the above: ids only.
 - `heldByHost` lists the subject record, which is the host's data, and a PIN in the host's own
@@ -3399,7 +3418,9 @@ guarded whether or not the listing sees it). With neither, it does nothing more 
 `{erased: false}` (or the finished erasure). Otherwise it drops each named call record's copy of the
 last confirmed record (refused with `precondition_failed` while one of the subject's records is
 still being filed on a call; a call record that is gone is skipped), appends `subject.erased` under
-the next number, deletes the records and the PIN digest, then appends `subject.erasure_completed`. A
+the next number, deletes the documents uploaded to the records with the records' upload links, used
+or not (`DocumentStore.deleteRecordDocuments`, with the engine's `documents` adapter), then the
+records and the PIN digest, then appends `subject.erasure_completed`. A
 later erasure (for example of a PIN digest the host put back) gets an entry of its own; two erasures
 at once append one plan, and both carry it out. On a ledger pruned below an erasure's entries the
 numbering starts again at 0, and a number whose keyed id the prune spent is taken all the same
@@ -3622,9 +3643,10 @@ accepted in test mode only (`checkedApiVersion`), and any other version is refus
 `accountLinks.create`, each with stripe-node's argument order and option names (`stripeAccount`,
 `idempotencyKey`, `timeout`, `maxNetworkRetries`). A stripe-node `Stripe` instance on endive is one
 as it is. A structural client cannot be asked its key, so the host gives an adapter a client in the
-adapter's own mode; `fetchStripeClient` checks the key against the mode it is built for. `fetchStripeClient(key, { mode, apiVersion?, apiBase?, fetch?, timeoutMs? })` is the same
-surface over `fetch`: it checks the key against `mode` first, sends it only as a bearer header to an
-`https:` base (`http:` only on a loopback host, no credentials in it), never follows a redirect,
+adapter's own mode; `fetchStripeClient` checks the key against the mode it is built for. `fetchStripeClient(key, { mode, apiVersion?, apiBase?, allowLoopbackForTests?, fetch?, timeoutMs? })` is the same
+surface over `fetch`: it checks the key against `mode` first, sends it only as a bearer header to
+`https://api.stripe.com` on the default port (the loopback address, over `http:` or `https:`, only
+with `allowLoopbackForTests`; no credentials in it), never follows a redirect,
 form-encodes v1 bodies byte for byte as stripe-node does (`stripeFormEncode`) and sends v2 bodies as
 JSON. A refusal throws `StripeHttpError` with the HTTP status and Stripe's error type and code; a
 lost answer throws it with a null status; neither carries Stripe's message nor anything shaped like a
