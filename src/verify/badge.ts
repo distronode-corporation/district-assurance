@@ -901,7 +901,9 @@ export async function submitFactor(rt: EngineRuntime, module: BadgeModule, callI
   const recorded = await recordFailures(counters, lockout, keys, at);
   // Another attempt, on this call or another, locked the subject or number since they were read.
   // This entry is not judged, so it gives back the call's attempt it reserved, like one refused up front.
+  // A hard lock its failure already reached on a counter before that one stands, and is written.
   if (recorded.raced !== null) {
+    if (recorded.hard !== null) await noteHardLock(rt, callId, kind, recorded.hard, recorded.hardKey!);
     await rt.update(callId, (draft) => {
       const s = draft.slice<BadgeSlice>(BADGE);
       s.attempts[kind] = Math.max(0, s.attempts[kind]! - 1);

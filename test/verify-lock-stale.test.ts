@@ -8,11 +8,12 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 
+import type { AttemptCounterKey } from "../src/core/adapters.ts";
 import type { JsonValue } from "../src/core/canonical.ts";
 import { MemorySessionStore } from "../src/core/session-store.ts";
 import { numberKeyFor } from "../src/verify/counters.ts";
 import { subjectKeyFor } from "../src/verify/knowledge.ts";
-import { FakeNotifier, TEST_KNOWLEDGE_KEY, type TestEngine } from "../src/testing/index.ts";
+import { FakeNotifier, MemoryAttemptCounters, TEST_KNOWLEDGE_KEY, type TestEngine } from "../src/testing/index.ts";
 import { ACCOUNT, PIN, rejects, setup, testConfig } from "./helpers.ts";
 
 const SUBJECT = subjectKeyFor(TEST_KNOWLEDGE_KEY, ACCOUNT);
@@ -60,6 +61,18 @@ async function locks(t: TestEngine) {
   return (await t.ledger.list()).filter((e) => e.event === "verification.locked").map((e) => ({ callId: e.callId, detail: e.detail }));
 }
 
+/** Counters where another attempt's failure lands on the calling number just before this one's, once armed. */
+class NumberRacedCounters extends MemoryAttemptCounters {
+  armed = false;
+  override async recordFailure(key: AttemptCounterKey, at: string, since: string): Promise<string[]> {
+    if (this.armed && key.scope === "number") {
+      this.armed = false;
+      await super.recordFailure(key, new Date(Date.parse(at) - 1).toISOString(), since);
+    }
+    return super.recordFailure(key, at, since);
+  }
+}
+
 describe("a hard lock reached by an entry that does not count", () => {
   it("is written and told when the call ends while the entry is judged", async () => {
     const t = oneStrike();
@@ -85,6 +98,28 @@ describe("a hard lock reached by an entry that does not count", () => {
     assert.deepEqual(
       t.notifier.notices.map((n) => [n.factor, n.scope, n.key, n.hard]),
       [["pin", "subject", SUBJECT, true]],
+    );
+  });
+
+  it("is written and told when its failure locked the subject and another attempt locked the number before it was judged", async () => {
+    const counters = new NumberRacedCounters();
+    const notifier = new FakeNotifier();
+    const config = testConfig((c) => ((c.modules.badge!.settings as { lockout?: unknown }).lockout = { lockAfterFailures: 1 }));
+    const t = setup({ config, adapters: { notifier, counters } });
+    const callId = await verifying(t, ACCOUNT, "+15555550143");
+    counters.armed = true;
+    assert.deepEqual(await t.engine.submitPin(callId, WRONG), { matched: false, locked: true });
+    await settle();
+    assert.deepEqual(
+      (await locks(t)).map((l) => [l.detail.scope, l.detail.hard]),
+      [
+        ["subject", true],
+        ["number", true],
+      ],
+    );
+    assert.deepEqual(
+      notifier.notices.filter((n) => n.scope === "subject").map((n) => [n.factor, n.key, n.hard]),
+      [["pin", SUBJECT, true]],
     );
   });
 

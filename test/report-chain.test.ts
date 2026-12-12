@@ -56,6 +56,12 @@ describe("monthlyReport verifies the chain before it counts", () => {
     await assert.rejects(monthlyReport({ ledger: short, workspaceId: "ws_test", month: "2026-01" }), rejects("precondition_failed", /does not reach the ledger's head/));
   });
 
+  it("refuses a listing whose entries were reordered in storage", async () => {
+    const ledger = new EditedLedger((entries) => [entries[0]!, entries[2]!, entries[1]!]);
+    await filled(ledger);
+    await assert.rejects(monthlyReport({ ledger, workspaceId: "ws_test", month: "2026-01" }), rejects("precondition_failed", /does not verify at seq 3/));
+  });
+
   it("refuses a listing whose entry at the head is not the head the ledger answers", async () => {
     const ledger = new MemoryAuditLedger();
     await filled(ledger);
