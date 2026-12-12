@@ -396,7 +396,9 @@ longer than the window); `MemoryCodeStore` is the reference.
 ## 5. Keypad knowledge and spoken answers
 
 - The knowledge key (`EngineOptions.knowledgeKey`) is its bytes, at least 16 (a string or a
-  `Uint8Array`; anything else is `invalid_input` when the engine is built), or an opaque
+  `Uint8Array`; anything else is `invalid_input` when the engine is built; so is the published
+  `TEST_KNOWLEDGE_KEY` of `district-assurance/testing`, as a string or as bytes, on any engine
+  `createTestEngine` did not build), or an opaque
   `KnowledgeHmac` function, `async (data) => HMAC-SHA256(key, UTF-8 data)` as 64 lower-case hex,
   which can call a key management service so the key never enters the engine's process. It is
   asynchronous, the same shape as a plug-in's `hmac`, and the engine's own hashing (subject keys,
@@ -649,7 +651,14 @@ is a subject key, and the number's when there is a number.
   failures stay until they leave the window, so a pass on the caller's own account never clears
   failures the line ran up against others. A failure stands, and one that starts a hard lock returns
   `locked: true` and writes `verification.locked`. A judge or verifier that throws leaves its
-  failure counted.
+  failure counted. A hard lock the entry's failure starts is written as `verification.locked` even
+  when the entry itself does not count: its result went stale (the call ended, verification
+  restarted, or untrusted content entered while it was judged) or its judge threw. That entry is
+  its own write after the entry's, on an ended call too, and its notice names the counter the entry
+  counted. When another attempt locked a later counter (the number) before this one was judged, the
+  entry is refused unjudged, and a hard lock its failure already started on an earlier counter is
+  written too: for a factor entry as its own write before the refusal's, naming that counter; for a
+  callback request in the refusal's write, beside `verification.callback_finished`.
 - Two entries for one subject at once (two callers for one account, on any calls or engines) meet
   this rule too: the first's failure is recorded before it is judged, so it is provisional, but the
   second sees it as a failure and waits (`locked: true`, unjudged, the call's attempt given back,
@@ -676,9 +685,10 @@ is a subject key, and the number's when there is a number.
   appended (by the step's write, or later by `flushLedger`), the engine calls
   `Notifier.lockout({workspaceId, factor, scope, key, hard, until, capped})`: the counter that
   locked (`key` is the subject key, or the number's keyed hash), the factor kind, and when the lock
-  ends; never a value, an account number or a phone number. The call's write reads the key from
-  Badge's part of the call as the entry is saved, and keeps it beside the entry in the outbox, never
-  in the ledger. A lock is told once, on whichever engine refuses it first: its counter's
+  ends; never a value, an account number or a phone number. The counter is the one that locked: for
+  an entered factor's failure, the counter that failure was recorded on (for a shared spoken answer,
+  the keypad's when that one locked); otherwise the call's write reads the key from Badge's part of
+  the call as the entry is saved. It is kept beside the entry in the outbox, never in the ledger. A lock is told once, on whichever engine refuses it first: its counter's
   `notice:<kind>` counter in the `AttemptCounters` store records the lock's end, and a lock ending
   no later than one already told is not told again. A workspace gets at most 20 notices an hour of
   hard locks (`NOTICES_PER_HOUR`, counted under `notice:*`) and, apart, 20 of waits after a failure
@@ -948,7 +958,9 @@ A second PIN that an owner made to call under pressure enters instead of the PIN
   owes, off the response path (after the reply), and takes the alert off the record once `notify`
   resolves. An alert stays owed until then, and is sent again on the next write, `flushLedger` or
   `deliverDuressAlerts(callId)` (the host's sweep, which waits and answers how many were
-  acknowledged), or `sweepAlerts()`, which finds the calls without their ids through the optional
+  acknowledged; on an engine with no `duressNotifier`, a call that owes an alert is refused with
+  `precondition_failed`, since a subject flagged while `pin.duress` was on stays flagged after it is
+  turned off), or `sweepAlerts()`, which finds the calls without their ids through the optional
   `SessionStore.listCallsOwingAlerts(workspaceId)` (the calls whose record has `owesAlerts: true`;
   `precondition_failed` without it) and answers `{sent, failed}`: the calls that owe nothing now,
   and those that still owe one or could not be read (a listed call the store cannot read, or no
@@ -1854,7 +1866,12 @@ its place).
 ### Monthly reports
 
 `monthlyReport({ledger, workspaceId, month, timeZone?})` reads the whole ledger and reports one
-workspace's calendar month. `month` is `YYYY-MM` read in `timeZone` (an IANA name, `UTC` by
+workspace's calendar month. It reads the head and the base first, then the listing, which must
+verify (`verifyChain`) from the base and reach the head, with the head's hash at the head's `seq`;
+otherwise it refuses with `precondition_failed` and counts nothing. This catches entries changed,
+dropped or reordered in storage; a writer who recomputes the whole chain from the change on, head
+included, is caught only against an anchor (`anchorLedger`, section 10) or a checkpoint taken
+before the change. `month` is `YYYY-MM` read in `timeZone` (an IANA name, `UTC` by
 default); an entry belongs to the month its `at` falls in, in that zone. An entry belongs to the
 workspace named first in its `eventId` tuple; an entry with no `eventId`, or one that does not
 name a workspace, is counted only in `unattributed` (for its month), never anywhere else. An entry
@@ -1993,12 +2010,16 @@ oui ou appuyez sur le 1 pour confirmer." / "¿Es correcto? Oprima el 1 para conf
 only: Spanish spoken answers are refused until a reviewed vocabulary exists, so a yes/no field takes
 no "sí" and a Spanish call's read-back is confirmed with `confirmedBy: "keypad"`). Every string code
 builds exists in every locale (`LOCALES`), and a parity test fails when one is missing or copies
-another locale's. A sensitive field's value is never in the read-back, its text or its lines. The
-`digest` is `SHA-256(canonicalJson({v: 1, locale, text, record}))`, where `record` is the record
-digest of the values that would be filed (section 12), so a change to any of them, a sensitive one
-included, changes it. `intakeReadBack(callId)` builds the read-back of the open draft in the call's
-locale. `confirmIntake(callId, {confirmedBy, readBack})` takes the digest of the read-back the
-caller heard, and refuses with `precondition_failed` unless the draft reads back to that digest now.
+another locale's. A sensitive field's value is never in the read-back, its text or its lines.
+`buildReadBack`'s `digest` is `SHA-256(canonicalJson({v: 1, locale, text, record}))`, where
+`record` is the record digest of the values that would be filed (section 12), so a change to any
+of them, a sensitive one included, changes it. It is unkeyed, and not for a host to keep.
+`intakeReadBack(callId)` builds the read-back of the open draft in the call's locale, with `digest`
+keyed: `HMAC-SHA256(knowledgeKey, canonicalJson(["intake.read_back", callId, plain]))`, `plain`
+being `buildReadBack`'s digest, so a digest a host logs lets no one test guesses at a sensitive
+value. `confirmIntake(callId, {confirmedBy, readBack})` takes that digest of the read-back the
+caller heard, and refuses with `precondition_failed` unless the draft reads back to that digest now
+(`conflict` when the draft changed between the digest taken for the comparison and the write).
 
 `startIntake(callId, formId)` names the form, and the draft keeps the form as it was then, so a
 config change mid-intake never changes what is filed; a call also keeps the forms (and Trace the
@@ -3184,8 +3205,9 @@ accept an upload.
   (`invalid_input`) an empty id, a locale not in `SUPPORTED_LOCALES`, `allowedTypes` that is empty,
   repeats a type or names one outside `image/jpeg`, `image/png`, `application/pdf`, and a
   `maxBytes` outside 1 to 26,214,400 (25 MiB); defaults are every type and 10 MiB. It refuses
-  (`precondition_failed`) a record the `RecordStore` does not have or that another call confirmed.
-  It returns `{token, expiresAt, allowedTypes, maxBytes}`: the token is `upl_` and 32 random bytes
+  (`precondition_failed`) a record the `RecordStore` does not have or that another call confirmed,
+  and one an erasure deleted while the link was stored (read again after the store; the link is
+  then deleted with `deleteRecordDocuments`, when the store has it). It returns `{token, expiresAt, allowedTypes, maxBytes}`: the token is `upl_` and 32 random bytes
   in base64url, and expires 30 minutes (`UPLOAD_LINK_TTL_SECONDS`) after creation.
 - The store keeps `{workspaceId, tokenHash, callId, recordId, locale, allowedTypes, maxBytes,
   createdAt, expiresAt, usedAt}`, where `tokenHash` is the SHA-256 hex of the token. The token is
@@ -3207,9 +3229,16 @@ accept an upload.
   true` is `scan_refused`, and a scanner that throws is `scan_failed`, its error never passed on;
   the document is stored as `{documentId, workspaceId, callId, recordId, contentType, size, digest,
   receivedAt}` with `digest` the SHA-256 hex of the bytes. From the claim on, the link is spent
-  whatever happens.
+  whatever happens. A link that is gone before its expiry was deleted with its record by a subject's
+  erasure: checked once the scan passes (nothing is stored, `link_not_usable`) and again once the
+  document is stored (the record's documents are deleted with `deleteRecordDocuments`, when the
+  store has it, and the answer is `link_not_usable`).
 
-`MemoryDocumentStore` is the reference store. The reference server, given `uploads`, serves `GET
+`MemoryDocumentStore` is the reference store. Given to the engine as its `documents` adapter, a
+store must also have `listRecordDocuments(workspaceId, recordIds)` (the records' documents, without
+bytes) and `deleteRecordDocuments(workspaceId, recordIds)` (their documents and upload links,
+idempotent), else the engine is not built (`invalid_input`); a subject's export lists them and an
+erasure deletes them (section 26). The reference server, given `uploads`, serves `GET
 /u/:token` (the upload page, in the link's language or `?lang=en|fr`, with a switch to the other)
 and `POST /u/:token` (a `multipart/form-data` body with a part named `file`, read up to the link's
 `maxBytes` plus 16 KiB). Answers: 201 received (the page gives the document's id as a reference),
@@ -3352,6 +3381,7 @@ the reservation is refused with `conflict`, to be confirmed again.
     "pinDigestOnFile": true,
     "consents": [{ "consentId": "...", "callId": "...", "subjectKey": "<64 hex>", "purpose": "...", "answer": "yes", "...": "..." }],
     "revocations": [{ "consentId": "...", "via": "text", "at": "..." }],
+    "documents": [{ "documentId": "...", "recordId": "...", "contentType": "image/jpeg", "size": 1024, "digest": "...", "...": "..." }],
     "calls": ["..."],
     "ledgerEntries": [{ "seq": 12, "hash": "...", "event": "intake.confirmed", "callId": "..." }],
     "receipts": [{ "receiptId": "...", "callId": "..." }],
@@ -3374,6 +3404,9 @@ the reservation is refused with `conflict`, to be confirmed again.
   consent keeps its original answer; `revocations` holds the revocation the `ConsentStore` keeps for
   each listed consent (by `consentId`), so a yes since withdrawn reads as withdrawn. Without a
   `ConsentStore` nothing can be revoked and the list is empty.
+- `documents` are the documents uploaded to those records (section 22), as the engine's `documents`
+  adapter lists them (`DocumentStore.listRecordDocuments`), each as its `DocumentRecord` fields and
+  never its bytes; empty without the adapter, which `limits` says.
 - `ledgerEntries` are this workspace's entries (by the workspace in their `eventId`) whose
   `detail.recordId`, `detail.consentId` or `detail.receiptId` names one of the above: ids only.
 - `heldByHost` lists the subject record, which is the host's data, and a PIN in the host's own
@@ -3399,7 +3432,10 @@ guarded whether or not the listing sees it). With neither, it does nothing more 
 `{erased: false}` (or the finished erasure). Otherwise it drops each named call record's copy of the
 last confirmed record (refused with `precondition_failed` while one of the subject's records is
 still being filed on a call; a call record that is gone is skipped), appends `subject.erased` under
-the next number, deletes the records and the PIN digest, then appends `subject.erasure_completed`. A
+the next number, deletes the documents uploaded to the records with the records' upload links, used
+or not (`DocumentStore.deleteRecordDocuments`, with the engine's `documents` adapter), then the
+records, then the records' documents and links once more (one an upload stored meanwhile), then the
+PIN digest, then appends `subject.erasure_completed`. A
 later erasure (for example of a PIN digest the host put back) gets an entry of its own; two erasures
 at once append one plan, and both carry it out. On a ledger pruned below an erasure's entries the
 numbering starts again at 0, and a number whose keyed id the prune spent is taken all the same
@@ -3622,9 +3658,10 @@ accepted in test mode only (`checkedApiVersion`), and any other version is refus
 `accountLinks.create`, each with stripe-node's argument order and option names (`stripeAccount`,
 `idempotencyKey`, `timeout`, `maxNetworkRetries`). A stripe-node `Stripe` instance on endive is one
 as it is. A structural client cannot be asked its key, so the host gives an adapter a client in the
-adapter's own mode; `fetchStripeClient` checks the key against the mode it is built for. `fetchStripeClient(key, { mode, apiVersion?, apiBase?, fetch?, timeoutMs? })` is the same
-surface over `fetch`: it checks the key against `mode` first, sends it only as a bearer header to an
-`https:` base (`http:` only on a loopback host, no credentials in it), never follows a redirect,
+adapter's own mode; `fetchStripeClient` checks the key against the mode it is built for. `fetchStripeClient(key, { mode, apiVersion?, apiBase?, allowLoopbackForTests?, fetch?, timeoutMs? })` is the same
+surface over `fetch`: it checks the key against `mode` first, sends it only as a bearer header to
+`https://api.stripe.com` on the default port (the loopback address, over `http:` or `https:`, only
+with `allowLoopbackForTests`; no credentials in it), never follows a redirect,
 form-encodes v1 bodies byte for byte as stripe-node does (`stripeFormEncode`) and sends v2 bodies as
 JSON. A refusal throws `StripeHttpError` with the HTTP status and Stripe's error type and code; a
 lost answer throws it with a null status; neither carries Stripe's message nor anything shaped like a

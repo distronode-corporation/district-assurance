@@ -15,7 +15,7 @@ import { KeypadCollector, type KeypadPress } from "../src/core/keypad.ts";
 import type { StepContext } from "../src/core/module.ts";
 import { defaultVerificationPolicy } from "../src/core/policy.ts";
 import type { CallRecord } from "../src/core/runtime.ts";
-import { FixedClock } from "../src/testing/fakes.ts";
+import { FakeNotifier, FixedClock } from "../src/testing/fakes.ts";
 import { TEST_KNOWLEDGE_KEY, createTestEngine, testSubject, type TestEngine } from "../src/testing/index.ts";
 import { DEFAULT_KEYPAD_IDLE_SECONDS, badgeModule } from "../src/verify/badge.ts";
 import { ACCOUNT, DOB, PHONE_ON_FILE, rejects, setup, testConfig, waitOut, messages } from "./helpers.ts";
@@ -103,6 +103,29 @@ describe("a keypad field said instead of keyed", () => {
     waitOut(t);
     assert.deepEqual(await t.engine.submitKeypad(await verifying(t), { dob: DOB }), { matched: false, locked: true }, "the keypad is locked by guesses that were mostly spoken");
     assert.deepEqual(await t.engine.submitFactor(await verifying(t), "spoken_knowledge", { postal_code: "K1A 0B1", dob: DOB }), { matched: false, locked: true }, "and so is the voice");
+  });
+
+  it("tells the business of a keypad lock reached by a spoken guess as the keypad's, the counter a member unlocks", async () => {
+    const notifier = new FakeNotifier();
+    const t = setup({ config: accessibleConfig(undefined, (c) => ((c.modules.badge!.settings as Record<string, unknown>).lockout = { lockAfterFailures: 3 })), adapters: { notifier } });
+    t.records.putSubject("ws_test", testSubject(TEST_KNOWLEDGE_KEY, { accountNumber: ACCOUNT, phoneOnFile: PHONE_ON_FILE, knowledge: { dob: DOB, postal_code: POSTAL }, pin: "4826" }));
+    const wrong = { postal_code: "K1A 0B1", dob: "11111111" };
+    await t.engine.submitFactor(await verifying(t), "spoken_knowledge", wrong);
+    waitOut(t);
+    await t.engine.submitKeypad(await verifying(t), { dob: "11111111" });
+    waitOut(t);
+    assert.deepEqual(await t.engine.submitFactor(await verifying(t), "spoken_knowledge", wrong), { matched: false, locked: true });
+    await new Promise((r) => setImmediate(r));
+    const hard = notifier.notices.filter((n) => n.hard);
+    assert.deepEqual(
+      hard.map((n) => [n.factor, n.scope]),
+      [["keypad_knowledge", "subject"]],
+      "the spoken counter holds two failures; the keypad's third locked",
+    );
+    const { workspaceId, factor, scope, key } = hard[0]!;
+    await t.engine.unlock({ workspaceId, factor, scope, key, memberId: "m1" });
+    waitOut(t);
+    assert.deepEqual(await t.engine.submitKeypad(await verifying(t), { dob: DOB }), { matched: true, locked: false }, "unlocking the counter named lifts the lock");
   });
 
   it("forgets the subject's keypad failures on a spoken pass, as a keyed pass does", async () => {

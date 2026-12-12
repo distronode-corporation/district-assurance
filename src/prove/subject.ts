@@ -10,15 +10,16 @@
 //
 // The export lists what the engine stored about the subject and is signed under its own domain
 // (the signed bytes name the document type), so it can never verify as a receipt. The erase
-// deletes the subject's intake records and PIN digest through the RecordStore and appends
+// deletes the subject's intake records and PIN digest through the RecordStore, and the documents
+// uploaded to those records through the engine's `documents` adapter when it has one, and appends
 // `subject.erased`. It never changes a ledger entry or a receipt: they hold ids and digests, never
 // values, and changing them would break the chain or a signature.
 import { createPublicKey, verify, type JsonWebKey } from "node:crypto";
 
-import type { AttemptCounterKey, AttemptCounters, AuditEntry, ConsentRevocation, ConsentStore, IntakeRecord, ReceiptSigner, RecordStore } from "../core/adapters.ts";
+import type { AttemptCounterKey, AttemptCounters, AuditEntry, ConsentRevocation, ConsentStore, DocumentRecord, IntakeRecord, ReceiptSigner, RecordStore } from "../core/adapters.ts";
 import { canonicalJson } from "../core/canonical.ts";
 import { EngineError } from "../core/errors.ts";
-import type { CallRecord, EngineRuntime } from "../core/runtime.ts";
+import type { CallRecord, EngineAdapters, EngineRuntime } from "../core/runtime.ts";
 import { isObject, unknownKeys } from "../core/shape.ts";
 import type { ConsentRecord } from "./consent.ts";
 import { TRACE, type TraceSlice } from "./trace.ts";
@@ -50,6 +51,11 @@ export interface SubjectExportBody {
   consents: ConsentRecord[];
   /** The revocations the ConsentStore holds for those consents (none without one), by consent id. */
   revocations: ConsentRevocation[];
+  /**
+   * The documents uploaded to those records, without their bytes, from the engine's `documents`
+   * adapter (none without one).
+   */
+  documents: DocumentRecord[];
   /** The calls the intake records name. */
   calls: string[];
   /** The ledger entries naming one of the records, consents or receipts: ids only. */
@@ -125,6 +131,7 @@ const HELD_BY_HOST: readonly KeptItem[] = [
 ];
 
 const LIMITS: readonly string[] = [
+  "Documents uploaded by link are listed here, and deleted with their records by an erase, only when the engine has the documents adapter (the store uploads go to). Without it, they are the host's to find and delete.",
   "A record filed on a call with no matched subject (no keypad or PIN match before it was confirmed) is filed under no subject: this export cannot find it, and an erase cannot delete it.",
   "Consents are found only on the calls listed here (the calls of the subject's records in the RecordStore, a record still being filed included), and only on those still in the SessionStore: a call the host's session retention removed is listed, but its consents are not (the ConsentStore is read by consent id, never by subject), and only those recorded once the call matched this subject: a consent recorded before any match, or under another subject, is not listed.",
   "A record being filed when the export is taken can be listed before its filing is confirmed: the engine writes it to the RecordStore first, and deletes it by id if the filing then fails, is refused or is abandoned. Until that delete succeeds the record stays and is listed: after a refusal the delete is tried once, and a failed release or abandonment is carried on by the next confirmation or abandonIntake call.",
@@ -224,6 +231,11 @@ export async function exportSubject(rt: EngineRuntime, input: SubjectRequest & {
   const marks = await Promise.all(stored.map((r) => records.isIntakeRecordConfirmed(rt.workspaceId, r.recordId)));
   const intakeRecords = stored.filter((_, i) => marks[i]);
   const subject = await records.getSubject(rt.workspaceId, subjectKey);
+  const uploads = rt.adapter("documents") as EngineAdapters["documents"];
+  // Metadata only, copied field by field: never the bytes, and nothing else a store's row may carry.
+  const documents = (uploads === undefined || intakeRecords.length === 0 ? [] : await uploads.listRecordDocuments(rt.workspaceId, intakeRecords.map((r) => r.recordId))).map(
+    (d): DocumentRecord => ({ documentId: d.documentId, workspaceId: d.workspaceId, callId: d.callId, recordId: d.recordId, contentType: d.contentType, size: d.size, digest: d.digest, receivedAt: d.receivedAt }),
+  );
   const calls = callsOf(intakeRecords);
   const consents: ConsentRecord[] = [];
   const receipts: SubjectExportBody["receipts"] = [];
@@ -261,6 +273,7 @@ export async function exportSubject(rt: EngineRuntime, input: SubjectRequest & {
     pinDigestOnFile: subject?.pinDigest !== undefined,
     consents,
     revocations,
+    documents,
     calls,
     ledgerEntries,
     receipts,
@@ -285,7 +298,16 @@ async function erasureEventId(rt: EngineRuntime, subjectKey: string, n: number, 
 async function carryOut(rt: EngineRuntime, records: RecordStore, subjectKey: string, n: number, entry: AuditEntry): Promise<ErasureResult> {
   const recordIds = entry.detail.recordIds as string[];
   const pinDigest = entry.detail.pinDigest as boolean;
+  // The documents first: a record deleted with its documents still stored would leave them unreachable by id.
+  // And again once the records are gone: a link or document an upload stored between the two is
+  // deleted by the second, and one stored after it finds its record or link gone and deletes itself.
+  const documents = rt.adapter("documents") as EngineAdapters["documents"];
+  const deleteDocuments = async (): Promise<void> => {
+    if (documents !== undefined && recordIds.length > 0) await documents.deleteRecordDocuments(rt.workspaceId, recordIds);
+  };
+  await deleteDocuments();
   await records.deleteIntakeRecords(rt.workspaceId, recordIds);
+  await deleteDocuments();
   if (pinDigest) await records.deletePinDigest(rt.workspaceId, subjectKey);
   await rt.adapter("ledger").append({
     eventId: await erasureEventId(rt, subjectKey, n, "subject.erasure_completed"),
@@ -324,7 +346,8 @@ async function forgetCounters(rt: EngineRuntime, { counters, factors }: ErasureC
 
 /**
  * Deletes what the engine stored about one subject: their intake records (and the copy a call
- * keeps of one), their PIN and duress PIN digests, and the counters kept under their key. The
+ * keeps of one) with the documents uploaded to them (through the `documents` adapter, when the
+ * engine has one), their PIN and duress PIN digests, and the counters kept under their key. The
  * counters are reset on every request, with nothing else on file too. The `subject.erased` entry is appended first and holds the
  * plan (the record ids, and whether a PIN digest goes); `subject.erasure_completed` follows once
  * every delete is done. Each erasure of a subject is numbered, and its event ids are keyed on the

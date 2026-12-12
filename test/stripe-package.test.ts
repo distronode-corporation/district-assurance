@@ -671,7 +671,33 @@ describe("fetchStripeClient", () => {
     assert.throws(() => fetchStripeClient(KEY, { mode: "test", apiBase: "https://u:p@api.stripe.com" }), /no credentials/);
     assert.throws(() => fetchStripeClient(KEY, { mode: "test", apiBase: "nope" }), /https/);
     for (const timeoutMs of [0, 60_001, 1.5]) assert.throws(() => fetchStripeClient(KEY, { mode: "test", timeoutMs }), /timeoutMs/);
-    assert.doesNotThrow(() => fetchStripeClient(KEY, { mode: "test", apiBase: "http://localhost:1", timeoutMs: 1 }));
+    assert.doesNotThrow(() => fetchStripeClient(KEY, { mode: "test", apiBase: "http://localhost:1", allowLoopbackForTests: true, timeoutMs: 1 }));
+  });
+
+  it("sends the key to Stripe's API host only, and to the loopback address only when a test allows it", async () => {
+    const refused = /apiBase must be https:\/\/api\.stripe\.com/;
+    for (const apiBase of [
+      "https://example.invalid",
+      "https://api.stripe.com.example.invalid",
+      "https://files.stripe.com",
+      "https://api.stripe.com:8443",
+      "http://localhost:1",
+      "https://127.0.0.1:1",
+      "http://[::1]:1",
+    ]) {
+      assert.throws(() => fetchStripeClient(KEY, { mode: "test", apiBase }), refused, apiBase);
+    }
+    // The flag opens the loopback address, over HTTP or HTTPS, and nothing else.
+    for (const apiBase of ["https://example.invalid", "http://10.0.0.1", "ftp://127.0.0.1", "http://localhost.example.invalid"]) {
+      assert.throws(() => fetchStripeClient(KEY, { mode: "test", apiBase, allowLoopbackForTests: true }), refused, apiBase);
+    }
+    for (const apiBase of ["https://127.0.0.1:1", "http://[::1]:1", "http://localhost:1"]) {
+      assert.doesNotThrow(() => fetchStripeClient(KEY, { mode: "test", apiBase, allowLoopbackForTests: true }), apiBase);
+    }
+    // Stripe's host, given explicitly, with or without a trailing slash, is the default's.
+    const { fetch: f, seen } = stub([json(200, { id: TEST_SESSION })]);
+    await fetchStripeClient(KEY, { mode: "test", apiBase: "https://api.stripe.com/", fetch: f }).checkout.sessions.expire(TEST_SESSION);
+    assert.match(seen[0]!.url, /^https:\/\/api\.stripe\.com\/v1\/checkout\/sessions\//);
   });
 
   it("sends the key, the version, the account and the idempotency key, and answers the JSON object", async () => {

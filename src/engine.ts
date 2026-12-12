@@ -28,6 +28,7 @@ import { cardNumberRedactor, interruptLine, type RedactionFinding, type Redactor
 import { SUPPORTED_LOCALES, isSupportedLocale, type AdapterName, type CallAccess, type CallDraft, type CallRecord, type EngineAdapters, type EngineRuntime, type FlowStatus, type Locale } from "./core/runtime.ts";
 import { MemorySessionStore } from "./core/session-store.ts";
 import { canApply, newSession, reduce, snapshot, type SensitiveReason, type SessionState } from "./core/session.ts";
+import { refusedTestKnowledgeKey } from "./core/test-key.ts";
 import * as dossier from "./file/dossier.ts";
 import * as gate from "./gate/gate.ts";
 import * as stepUp from "./gate/step-up.ts";
@@ -63,6 +64,8 @@ export type { DuressEnrolmentResult, PinChangeRef, PinEnrolmentResult, PinReplac
 
 /** What an `AttemptCounters` store must have, checked when the engine is built. */
 const COUNTER_METHODS = ["get", "recordFailure", "removeFailure", "reset"] as const;
+/** What a document store needs as the engine's `documents` adapter: a subject's export lists, and its erasure deletes. */
+const DOCUMENT_METHODS = ["listRecordDocuments", "deleteRecordDocuments"] as const;
 
 /** Writes per step before the engine gives up with `conflict`. */
 export const MAX_WRITE_ATTEMPTS = 5;
@@ -262,6 +265,8 @@ export class Engine {
     // now, not at the first hash.
     if (typeof key === "string" || key instanceof Uint8Array) {
       if ((typeof key === "string" ? Buffer.byteLength(key) : key.byteLength) < 16) errors.push("knowledgeKey must be at least 16 bytes");
+      // The published test key keys digests anyone can recompute: only an engine createTestEngine builds takes it.
+      else if (refusedTestKnowledgeKey(key, options)) errors.push("knowledgeKey is the published test key from district-assurance/testing; only createTestEngine takes it");
     } else if (typeof key !== "function") {
       errors.push("knowledgeKey must be at least 16 bytes (a string or a Uint8Array), or an HMAC function");
     }
@@ -286,6 +291,19 @@ export class Engine {
         }
       });
       if (missing.length > 0) errors.push(`the counters adapter is missing ${missing.join(", ")}`);
+    }
+    // A document store the engine cannot erase from would leave a subject's documents behind an
+    // erasure that reports done: refused now.
+    const documents = options.adapters.documents as unknown as Record<string, unknown> | null | undefined;
+    if (documents !== undefined) {
+      const missing = DOCUMENT_METHODS.filter((name) => {
+        try {
+          return typeof documents?.[name] !== "function";
+        } catch {
+          return true;
+        }
+      });
+      if (missing.length > 0) errors.push(`the documents adapter is missing ${missing.join(", ")}`);
     }
     const notifyTimeoutMs = options.notifyTimeoutMs ?? 30_000;
     if (!Number.isInteger(notifyTimeoutMs) || notifyTimeoutMs < 100 || notifyTimeoutMs > 30_000) errors.push("notifyTimeoutMs must be an integer from 100 to 30000");
@@ -1695,7 +1713,7 @@ export class Engine {
       assertCan: (event) => {
         if (!canApply(record.state, event)) throw new EngineError("invalid_transition", `${event.type} is not allowed while ${record.state.phase}`);
       },
-      emit: (name, actor, detail, tag) => {
+      emit: (name, actor, detail, tag, counter) => {
         // A copy, checked here, inside the step, so an entry the ledger would refuse is never saved
         // to be appended later, and a caller changing its object afterwards changes nothing.
         const copy = structuredClone(detail);
@@ -1708,7 +1726,7 @@ export class Engine {
           throw new EngineError("invalid_input", "audit detail must be canonical JSON: plain data, no lone surrogate");
         }
         const event: QueuedEvent = { name, actor, at: this.#now(), detail: copy, tag };
-        if (name === "verification.locked") event.counter = this.#lockedCounter(record, copy);
+        if (name === "verification.locked") event.counter = counter ?? this.#lockedCounter(record, copy);
         events.push(event);
       },
       step: () => currentStep(record),
@@ -2092,10 +2110,11 @@ export class Engine {
   /**
    * Sends a call's owed duress alerts (VER-12) and waits for them: the host's sweep, for calls whose
    * alert may still be owed (a notifier that was down, a process that stopped). Answers how many the
-   * notifier acknowledged now. An alert another send of this engine has in hand is left to it.
+   * notifier acknowledged now. An alert another send of this engine has in hand is left to it. A call
+   * that owes an alert on an engine with no `duressNotifier` is refused (`precondition_failed`).
    */
   async deliverDuressAlerts(callId: string): Promise<number> {
-    return this.#sendDuressAlerts(callId);
+    return this.#sendDuressAlerts(callId, true);
   }
 
   /**
@@ -2147,13 +2166,20 @@ export class Engine {
    * twice), one send at a time per engine (again after 30 seconds without an answer), taken off the
    * record once acknowledged.
    */
-  async #sendDuressAlerts(callId: string): Promise<number> {
+  async #sendDuressAlerts(callId: string, refuseUnsendable = false): Promise<number> {
     const notifier = this.#adapters.duressNotifier;
+    const owed = badge.owedDuressAlerts(await this.#read(callId));
+    if (notifier === undefined) {
+      // A subject flagged while the duress PIN was on stays flagged after it is turned off, and its
+      // calls still owe alerts: the host's own send is told this engine cannot send them, never 0.
+      if (refuseUnsendable && owed.length > 0) throw new EngineError("precondition_failed", "the call owes a duress alert and the engine has no duressNotifier adapter to send it");
+      return 0;
+    }
     let delivered = 0;
-    for (const alert of badge.owedDuressAlerts(await this.#read(callId))) {
+    for (const alert of owed) {
       const now = this.#clock.now().getTime();
       const held = this.#sending.get(alert.alertId);
-      if (notifier === undefined || (held !== undefined && now - held.since < 30_000)) continue;
+      if (held !== undefined && now - held.since < 30_000) continue;
       const claim = { since: now };
       this.#sending.set(alert.alertId, claim);
       try {

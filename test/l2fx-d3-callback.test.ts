@@ -194,3 +194,59 @@ describe("U10: a callback's lock notice names the counter that locked", () => {
     assert.equal(notices[0]!.key, numberKey);
   });
 });
+
+describe("a callback refused because another attempt locked the number first", () => {
+  it("still writes the hard lock its counted failure reached on the subject", async () => {
+    class Raced extends MemoryAttemptCounters {
+      armed = false;
+      override async recordFailure(key: AttemptCounterKey, at: string, since: string): Promise<string[]> {
+        if (this.armed && key.factor === "callback" && key.scope === "number") {
+          this.armed = false;
+          await super.recordFailure(key, new Date(Date.parse(at) - 1).toISOString(), since);
+        }
+        return super.recordFailure(key, at, since);
+      }
+    }
+    const counters = new Raced();
+    const t = setup({ config: callbackConfig({ lockAfterFailures: 1 }), adapters: { counters } });
+    const asking = await firstCall(t);
+    counters.armed = true;
+    await t.engine.requestCallback(asking);
+    assert.equal(t.dialer.dialed.length, 0);
+    const locks = (await t.ledger.list()).filter((e) => e.event === "verification.locked").map((e) => [e.detail.kind, e.detail.scope, e.detail.hard]);
+    assert.deepEqual(locks, [
+      ["callback", "number", true],
+      ["callback", "subject", true],
+    ]);
+  });
+
+  it("still writes it when untrusted content voided the request while it was decided", async () => {
+    let during: () => Promise<void> = async () => undefined;
+    class Raced extends MemoryAttemptCounters {
+      armed = false;
+      override async recordFailure(key: AttemptCounterKey, at: string, since: string): Promise<string[]> {
+        if (this.armed && key.factor === "callback" && key.scope === "number") {
+          this.armed = false;
+          await super.recordFailure(key, new Date(Date.parse(at) - 1).toISOString(), since);
+          await during();
+        }
+        return super.recordFailure(key, at, since);
+      }
+    }
+    const counters = new Raced();
+    const t = setup({ config: callbackConfig({ lockAfterFailures: 1 }), adapters: { counters } });
+    const asking = await firstCall(t);
+    during = async () => void (await t.engine.markUntrusted(asking, "a pasted message"));
+    counters.armed = true;
+    await t.engine.requestCallback(asking);
+    assert.equal(t.dialer.dialed.length, 0);
+    const events = (await t.ledger.list()).filter((e) => e.event === "verification.locked" || e.event === "verification.callback_finished");
+    assert.deepEqual(
+      events.map((e) => [e.event, e.detail.scope ?? e.detail.outcome]),
+      [
+        ["verification.locked", "subject"],
+        ["verification.callback_finished", "refused"],
+      ],
+    );
+  });
+});
