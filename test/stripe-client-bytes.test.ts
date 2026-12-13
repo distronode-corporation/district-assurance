@@ -78,7 +78,7 @@ function sdkClient(): StripeClientLike {
 async function both(run: (client: StripeClientLike) => Promise<unknown>): Promise<[Seen, Seen]> {
   seen.length = 0;
   await run(sdkClient());
-  await run(fetchStripeClient(KEY, { mode: "test", apiBase: base }));
+  await run(fetchStripeClient(KEY, { mode: "test", apiBase: base, allowLoopbackForTests: true }));
   assert.equal(seen.length, 2);
   return [seen[0]!, seen[1]!];
 }

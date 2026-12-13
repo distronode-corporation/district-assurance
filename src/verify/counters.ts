@@ -179,7 +179,9 @@ export async function currentLock(counters: AttemptCounters, lockout: Lockout, k
  * Records one failure on every counter, before the entry is judged. `raced` is a lock that
  * another attempt put in place since the counters were read (this one must not be judged); no
  * counter after it is recorded, so two racing attempts do not also lock each other out on the
- * next counter. `hard` is the hard lock this failure starts if the entry fails.
+ * next counter. `hard` is the hard lock this failure starts if the entry fails (with `raced`, the
+ * one it already started on a counter before it, which stands), and `hardKey` the counter it is
+ * on (a shared spoken answer's keypad counter, say).
  *
  * With `resume`, this is a retry of an attempt counted at `now` that may have failed part way: a
  * counter that already holds a failure at `now` is taken as this attempt's, and not counted again.
@@ -190,18 +192,22 @@ export async function recordFailures(
   keys: readonly AttemptCounterKey[],
   now: Date,
   resume = false,
-): Promise<{ raced: Lock | null; hard: Lock | null }> {
+): Promise<{ raced: Lock | null; hard: Lock | null; hardKey: AttemptCounterKey | null }> {
   let hard: Lock | null = null;
+  let hardKey: AttemptCounterKey | null = null;
   const at = now.toISOString();
   const since = windowStart(lockout, now);
   for (const key of keys) {
     const failures = (resume ? recordedAt(await counters.get(key, since), at) : null) ?? (await counters.recordFailure(key, at, since));
     const before = lockState(lockout, failures.slice(0, -1), now);
-    if (before !== null) return { raced: { scope: key.scope, ...before }, hard: null };
+    if (before !== null) return { raced: { scope: key.scope, ...before }, hard, hardKey };
     const after = lockState(lockout, failures, now);
-    if (hard === null && after?.hard === true) hard = { scope: key.scope, ...after };
+    if (hard === null && after?.hard === true) {
+      hard = { scope: key.scope, ...after };
+      hardKey = key;
+    }
   }
-  return { raced: null, hard };
+  return { raced: null, hard, hardKey };
 }
 
 /**

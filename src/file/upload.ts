@@ -80,7 +80,8 @@ export function isDocumentType(value: unknown): value is DocumentType {
 /**
  * Creates a link for one confirmed record of one call and returns its token. Refuses
  * (`invalid_input`) bad types, a bad size cap or a bad locale, and (`precondition_failed`) a record
- * the store does not have or that another call confirmed.
+ * the store does not have or that another call confirmed, or that was erased as the link was stored
+ * (the link is then deleted with the record's documents, when the store can).
  */
 export async function createUploadLink(input: UploadLinkInput, context: UploadContext & { records: RecordStore }): Promise<UploadLink> {
   // Read once: the record checked against the call is the one the link is bound to.
@@ -120,6 +121,11 @@ export async function createUploadLink(input: UploadLinkInput, context: UploadCo
     usedAt: null,
   });
   if (!stored) throw new EngineError("conflict", "upload link: the store already has this token");
+  // A subject's erasure that deleted the record while the link was stored: the link goes with it.
+  if ((await context.records.getIntakeRecord(context.workspaceId, recordId)) === null) {
+    await context.documents.deleteRecordDocuments?.(context.workspaceId, [recordId]);
+    throw new EngineError("precondition_failed", "upload link: the record is not a confirmed record of this call");
+  }
   return { token, expiresAt, allowedTypes, maxBytes };
 }
 
@@ -168,6 +174,12 @@ export async function acceptUpload(
     return { ok: false, reason: "scan_failed" };
   }
   if (scan?.clean !== true) return { ok: false, reason: "scan_refused" };
+  // A subject's erasure deletes its records' links, used or not (`deleteRecordDocuments`), while an
+  // expired link is only ever purged after its expiry. A link gone before it expires was erased
+  // with its record: nothing is stored for it, and a document stored as the erasure ran is deleted.
+  const erased = async (): Promise<boolean> =>
+    (await context.documents.getUploadLink(context.workspaceId, link.tokenHash)) === null && context.clock.now().getTime() < Date.parse(link.expiresAt);
+  if (await erased()) return { ok: false, reason: "link_not_usable" };
   const document: DocumentRecord = {
     documentId,
     workspaceId: context.workspaceId,
@@ -179,6 +191,10 @@ export async function acceptUpload(
     receivedAt: now,
   };
   await context.documents.putDocument(document, bytes);
+  if (await erased()) {
+    await context.documents.deleteRecordDocuments?.(context.workspaceId, [link.recordId]);
+    return { ok: false, reason: "link_not_usable" };
+  }
   return { ok: true, document };
 }
 
@@ -243,6 +259,18 @@ export class MemoryDocumentStore implements DocumentStore {
 
   async putDocument(document: DocumentRecord, bytes: Uint8Array): Promise<void> {
     this.#documents.push({ document: structuredClone(document), bytes: Uint8Array.from(bytes) });
+  }
+
+  async listRecordDocuments(workspaceId: string, recordIds: readonly string[]): Promise<DocumentRecord[]> {
+    const wanted = new Set(recordIds);
+    return this.#documents.filter(({ document }) => document.workspaceId === workspaceId && wanted.has(document.recordId)).map(({ document }) => structuredClone(document));
+  }
+
+  async deleteRecordDocuments(workspaceId: string, recordIds: readonly string[]): Promise<void> {
+    const wanted = new Set(recordIds);
+    const attached = (item: { workspaceId: string; recordId: string }): boolean => item.workspaceId === workspaceId && wanted.has(item.recordId);
+    for (const [key, link] of this.#links) if (attached(link)) this.#links.delete(key);
+    for (let i = this.#documents.length - 1; i >= 0; i--) if (attached(this.#documents[i]!.document)) this.#documents.splice(i, 1);
   }
 
   /** Every stored link, copied: what a breach of this store would expose. */

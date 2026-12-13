@@ -18,7 +18,6 @@ import type { AddressInfo } from "node:net";
 import {
   RateLimitedError,
   canonicalJson,
-  createEngine,
   signStripePayload,
   subjectKeyFor,
   webhookRelay,
@@ -225,14 +224,32 @@ export function createDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     testSubject(TEST_KNOWLEDGE_KEY, { accountNumber: "12345678", phoneOnFile: "+15555550100", knowledge: { dob: "19850214" } }),
   );
   t.carrier.set("+15555550100", { identityMatch: "match" });
-  const other = createEngine({
-    workspaceId: "ws_test",
-    knowledgeKey: TEST_KNOWLEDGE_KEY,
+  // The second engine shares the test key, which only createTestEngine takes; the fakes it has and
+  // this one does not use are removed, so it has exactly these adapters.
+  const other = createTestEngine({
     config,
     clock,
     ids: options.ids ?? t.ids,
-    adapters: { ledger, sessions: t.sessions, records, identity: t.identity, carrier: t.carrier, messages: t.messages, payments, counters: t.counters, dialer: t.dialer, signer: generateTestSigner(), access: { lobby }, accessSigner },
-  });
+    adapters: {
+      ledger,
+      sessions: t.sessions,
+      records,
+      identity: t.identity,
+      carrier: t.carrier,
+      messages: t.messages,
+      payments,
+      counters: t.counters,
+      dialer: t.dialer,
+      signer: generateTestSigner(),
+      access: { lobby },
+      accessSigner,
+      emails: undefined,
+      savedCards: undefined,
+      pinVerifier: undefined,
+      codes: undefined,
+      stepUpSigner: undefined,
+    },
+  }).engine;
   let n = 0;
   const secret = demoWebhookSecret();
   const connectSecret = demoWebhookSecret();

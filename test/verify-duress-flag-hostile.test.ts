@@ -306,6 +306,30 @@ describe("#124 hostile: the coordinator's calls on the decisions", () => {
     assert.equal(await plain.engine.authorize(callId, "owner.command"), true);
   });
 
+  it("G5b an alert owed on an engine with no duressNotifier (the PIN turned off) is refused, never answered 0, until an engine that has one sends it", async () => {
+    const { t, n } = await mk();
+    await t.engine.submitPin(await call(t), DURESS);
+    await tick();
+    assert.equal(n.told.length, 1);
+    // The same workspace's stores, on an engine built after the business turned the duress PIN off and dropped the notifier.
+    const off = createTestEngine({
+      config: cfg((c) => delete badge(c).pin.duress),
+      clock: t.clock,
+      ids: t.ids,
+      adapters: { records: t.records, ledger: t.ledger, sessions: t.sessions, counters: t.counters, pinVerifier: t.pinVerifier, carrier: t.carrier, duressNotifier: undefined },
+    });
+    const owner = await call(off);
+    assert.equal((await off.engine.submitPin(owner, PIN)).matched, true);
+    await tick();
+    await assert.rejects(off.engine.deliverDuressAlerts(owner), rejects("precondition_failed", /no duressNotifier/));
+    assert.deepEqual(await off.engine.sweepAlerts(), { sent: [], failed: [owner] });
+    // A call that owes nothing is answered as before.
+    assert.equal(await off.engine.deliverDuressAlerts(await call(off)), 0);
+    // An engine with the notifier, on the same stores, sends it.
+    assert.equal(await t.engine.deliverDuressAlerts(owner), 1);
+    assert.equal(n.told.length, 2);
+  });
+
   it("G1 a flagged subject's passes alert once a call, the first, while every duress PIN entry alerts", async () => {
     const { t, n } = await mk();
     await t.engine.submitPin(await call(t), DURESS);

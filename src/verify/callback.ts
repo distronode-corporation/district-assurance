@@ -109,6 +109,7 @@ export async function requestCallback(rt: EngineRuntime, callId: string): Promis
     // subject): refused, as any refusal is. What was counted stays counted.
     if (s.callback.status === "void") {
       s.callback = { ...s.callback, status: "refused", lock: null };
+      if (!decided.placed && decided.hard !== null) draft.emit("verification.locked", "code", { kind: CALLBACK, scope: decided.hard.scope, hard: true, until: decided.hard.until });
       draft.emit("verification.callback_finished", "code", { outcome: "refused" });
       return null;
     }
@@ -119,6 +120,7 @@ export async function requestCallback(rt: EngineRuntime, callId: string): Promis
     const placed = decided.placed && s.epoch === reserved.epoch && s.subjectKey === reserved.subjectKey;
     s.callback = { ...s.callback, status: placed ? "placed" : "refused", lock: placed ? decided.hard : null };
     if (decided.lock !== null) draft.emit("verification.locked", "code", { kind: CALLBACK, scope: decided.lock.scope, hard: decided.lock.hard, until: decided.lock.until });
+    if (!decided.placed && decided.hard !== null) draft.emit("verification.locked", "code", { kind: CALLBACK, scope: decided.hard.scope, hard: true, until: decided.hard.until });
     if (!placed) {
       draft.emit("verification.callback_finished", "code", { outcome: "refused" });
       return null;
@@ -156,7 +158,8 @@ async function allowCallback(rt: EngineRuntime, reserved: CallbackState, resume:
   // Another request got in first: the list this one returned is over the limit.
   if (counted.length > MAX_CALLBACKS_PER_DAY) return { placed: false, lock: null, hard: null };
   const recorded = await recordFailures(counters, lockout, reserved.keys, now, resume);
-  if (recorded.raced !== null) return { placed: false, lock: recorded.raced, hard: null };
+  // A hard lock the failure already reached on a counter before the raced one stands: told with the refusal.
+  if (recorded.raced !== null) return { placed: false, lock: recorded.raced, hard: recorded.hard };
   return { placed: true, lock: null, hard: recorded.hard };
 }
 

@@ -12,7 +12,7 @@ import { createPublicKey, verify, type JsonWebKey } from "node:crypto";
 import type { AuditEntry, AuditLedger, ReceiptSigner } from "../core/adapters.ts";
 import { canonicalJson } from "../core/canonical.ts";
 import { EngineError } from "../core/errors.ts";
-import { ledgerBase } from "./ledger.ts";
+import { ledgerBase, verifyChain } from "./ledger.ts";
 
 /** Counts and totals in minor units, by lower-case ISO 4217 currency. */
 export interface PaymentTally {
@@ -160,12 +160,24 @@ export async function monthlyReport(input: { ledger: AuditLedger; workspaceId: s
   if (typeof wanted !== "string" || !MONTH.test(wanted)) throw new EngineError("invalid_input", "month must be YYYY-MM");
   const timeZone = zone ?? "UTC";
   const monthOf = monthReader(timeZone);
+  // Read before the listing: an entry appended between the two is listed past it, never short of it.
+  const head = await ledger.head();
+  const base = await ledgerBase(ledger);
   const entries = await ledger.list();
+  // A signed report vouches for what it counted: the listing is verified from the base the ledger
+  // continues from, and must reach the head read before it, as an export's run must, so a ledger
+  // whose stored entries were changed is never counted or signed.
+  const chain = verifyChain(entries, base);
+  if (!chain.ok) throw new EngineError("precondition_failed", `monthlyReport: the ledger chain does not verify at seq ${chain.seq}`);
+  // The hash the listing holds at the head's seq: the base's when the ledger holds no entry above it.
+  const atHead = head.seq === base.seq ? base.hash : entries.find((e) => e.seq === head.seq)?.hash;
+  if (chain.head.seq < head.seq || atHead !== head.hash) {
+    throw new EngineError("precondition_failed", "monthlyReport: the ledger listing does not reach the ledger's head");
+  }
   // The point the report names is the last entry it read, or the base a ledger pruned to its head
   // continues from: never a head read after the listing, which could name a point the report
   // never saw.
-  const last = entries.at(-1);
-  const point = last !== undefined ? { seq: last.seq, hash: last.hash } : await ledgerBase(ledger);
+  const point = chain.head;
   const report: MonthlyReport = {
     v: 1,
     document: "monthly_report",

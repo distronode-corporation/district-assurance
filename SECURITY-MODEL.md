@@ -88,7 +88,10 @@ when the lock ends, never a value or a phone number (tested). A notice is told o
 engines, and a workspace gets at most 20 an hour of hard locks and, apart, 20 of waits after a
 failure, the last of each marked `capped`, so an attack locking subject after subject cannot flood
 the owner, and waits, which come cheap, cannot use up the hard locks' notices to hide one (tested);
-every lock stays in the ledger (tested). The notifier is best effort and never awaited: one that
+every lock stays in the ledger (tested). A hard lock an entry reaches is written and told even
+when that entry does not count (the call ended, verification restarted, or untrusted content
+entered while it was judged, or its judge threw), naming the counter it counted, so timing the
+locking guess with a hang-up hides nothing (tested). The notifier is best effort and never awaited: one that
 throws, rejects or hangs never blocks the call or the ledger (tested). `unlock` is a host call with
 no call id, so no call path reaches it; it clears one counter (one factor kind, one scope, one key)
 and nothing else, writes `verification.unlocked` with the member's opaque id and the counter as a
@@ -256,7 +259,10 @@ entry flags its subject until the business clears it (`clearDuress`, written to 
 opaque member id and a keyed digest of the subject, so neither the ledger nor an export shows who
 was under duress): every later pass on the subject, on any call, is a duress entry, refused the same
 scopes, and alerted once a call (tested). The flag holds after a config turns the duress PIN off,
-refusing every scope (tested); a lost write of the flag is made good when the entry's alert is
+refusing every scope (tested), and its calls still owe alerts: an engine built without a
+`duressNotifier` refuses `deliverDuressAlerts` for such a call, and `sweepAlerts` reports it as
+failed, until an engine that has one sends it (tested), so keep the notifier wired while any
+subject may be flagged; a lost write of the flag is made good when the entry's alert is
 delivered, never over a clearing that came after the entry (tested), though a clearing that lands
 during that delivery may need repeating; a duress PIN entry whose own write fails still flags its
 subject (tested); a clearing that lands while a pass is judged stays cleared (tested). A duress
@@ -492,8 +498,10 @@ draft, in the call's language (`buildReadBack`, SPEC.md section 13), never by th
 and the record digest of every value, and refuses a draft that no longer reads back to it, so a
 value changed since, a sensitive one included, is never filed on an old yes (tested). A sensitive
 value is never read back: its line says only that it was given, so it does not reach the
-transcript, the model or anyone listening in (tested). The digest says no more about the values
-than the record digest the ledger and the receipt already carry. Spanish is optional per form and
+transcript, the model or anyone listening in (tested). The digest the host gets (`intakeReadBack`)
+and passes back is keyed under the knowledge key and bound to the call, so a digest a host logs or
+keeps lets no one test guesses at a sensitive value it covers (tested). `buildReadBack`'s own
+digest is unkeyed: it is the engine's comparison, not one to keep. Spanish is optional per form and
 per consent wording: a call in Spanish whose flow needs a form or a wording with no Spanish text is
 refused when the flow starts, and outside a flow at `startIntake` and `recordConsent`, so a caller
 is never asked to confirm, or to consent to, words they were not read in their language (tested).
@@ -949,7 +957,12 @@ before every text it sends on a consent, and who may revoke from a dashboard.
 
 ### Rebuilding the ledger
 
-Whoever holds the ledger could rebuild the whole chain. **Control (PRV-9):** `anchorLedger` fixes
+Whoever holds the ledger could rebuild the whole chain. A signed monthly report
+(`monthlyReport`) counts only a ledger whose listed entries verify from its base and reach its
+head, so an entry changed, dropped or reordered in storage is refused before the receipt key signs
+anything (tested). That is a check of consistency, not of authenticity: a writer who recomputes
+every hash from the change on, head included, passes it, and only an anchor below does not.
+**Control (PRV-9):** `anchorLedger` fixes
 the head in time with a third party, and `verifyAnchor` checks it offline against the host's copy of
 the authority's certificate chain and Rekor's key: an entry an anchor covers cannot change
 afterwards without the change showing, and a rebuilt chain fails as `imprint` (tested; both adapters
@@ -1008,7 +1021,10 @@ left to the host.
 asynchronous HMAC function that calls the host's key management service; the engine, the built-in
 factors and plug-ins all hash through that one function, an answer that is not a 64-character
 lower-case hex digest is refused without being quoted, and a key store that rejects fails closed: no
-factor, the attempt counted, nothing it was asked written to the ledger (tested). The receipt key
+factor, the attempt counted, nothing it was asked written to the ledger (tested). The knowledge key
+published in `district-assurance/testing` (`TEST_KNOWLEDGE_KEY`) is refused by `createEngine`, as
+a string or as bytes; only an engine `createTestEngine` builds takes it, so demo wiring copied into
+a deployment cannot key its digests with a public constant (tested). The receipt key
 stays behind `ReceiptSigner`; a signer that returns anything but a 64-byte P1363 signature is
 refused, and `derToP1363` converts a key store's DER answer, checked against `node:crypto` (tested).
 An HMAC function does not stop a process that can call it from computing digests, so who may call
@@ -1047,7 +1063,12 @@ receipt never as an export (tested). The erase deletes the subject's records, th
 their values and the PIN digest through the stores, appends `subject.erased` (record ids and whether
 a PIN digest goes; no subject key) and `subject.erasure_completed`, and a deleted record id is never
 stored again, so a confirmation still writing when the erase ran cannot bring the values back
-(tested). It never changes a ledger entry or a receipt, so the chain and every signature still
+(tested). With the `documents` adapter (the store upload links bring documents into), the export
+lists the documents uploaded to the subject's records, metadata only, and the erase deletes them
+with those records' upload links, used or not, so a link still open brings nothing in, and an
+upload already past its claim when the erase runs stores nothing, or has its document deleted once
+stored (tested).
+Without it, uploaded documents are the host's to find and delete, and the export says so. It never changes a ledger entry or a receipt, so the chain and every signature still
 verify (tested).
 
 **What stays, plainly:** the ledger entries and receipts keep each record's SHA-256 digest, as
@@ -1176,6 +1197,7 @@ registry, flows, redaction, canonical JSON and hashing (`src/core/`, `src/engine
 | core-19 | E | The model is talked into acting for someone else (urgency, authority, "calling for my mother"). | The model has no path to a factor, a level or a grant: scoped work needs a grant code issued, and untrusted text drops it. The adversarial suite in `test/adversarial/` runs scripted dialogues in English and French in `npm test`. | covered | `engine.test.ts`: "refuses unknown scopes, ended calls, missing and expired grants"; `engine.test.ts`: "drops the grant when untrusted text enters, and re-verification starts from nothing" |
 | core-20 | I | A host keeps forwarding audio or transcript to the model while keypad digits or a payment are in progress. | `forwardingFor(state)`, the one helper that says what a host may forward for the current session: nothing while `sensitive` is set or after the call, and nothing for a state it cannot read. The host must still ask it and obey (Left to the host). | covered | `session.test.ts`: "holds the transcript, both audio paths and listen-in through keypad entry and payment, and after the call"; `session.test.ts`: "fails closed with no state, or one the engine never writes"; `forwarding-hostile.test.ts`: "W4: nothing the host can call while paying lifts the hold before the payment settles" |
 | core-21 | T | An outside module's validators throw on garbage, or its step status is not pure, and a bad config passes. | `moduleContract`, a contract suite for outside modules, which the example module passes and which catches a module that breaks it. | covered | `module-contract.test.ts`: "the example Callback module passes the module contract"; `module-contract.test.ts`: "the module contract catches" |
+| core-22 | I | A host copies the demo wiring and keeps the knowledge key published in `district-assurance/testing`, so anyone can recompute its keyed digests of keypad values and PINs. | `createEngine` refuses the published test key, as a string or as bytes; only an engine `createTestEngine` builds takes it. | covered | `engine.test.ts`: "refuses the published test knowledge key, as a string or as bytes, unless createTestEngine built the engine" |
 
 ### Badge
 
@@ -1217,6 +1239,7 @@ Intake the caller confirms (`src/file/`).
 | dossier-7 | T | A record delivered to the business is forged, changed or replayed on the way. | `deliverRecord` signs each attempt in the Stripe scheme, retries with one idempotency key per record and destination, and the sample receiver checks the signature and applies each key once. | covered | `file-delivery.test.ts`: "posts the record once, signed in the Stripe scheme, and records the attempt without the payload"; `file-delivery.test.ts`: "keeps one idempotency key per record and destination, whoever delivers and how often"; `file-delivery.test.ts`: "verifies the signature, applies each record once, and answers a duplicate with 200" |
 | dossier-8 | S | A document upload link is guessed or reused. | Upload links are 256-bit tokens stored only as a hash, bound to one call and record, expire after 30 minutes and are single use by an atomic claim. | covered | `file-upload.test.ts`: "returns a capability token with a 30-minute expiry, and stores only its hash, bound to the call and record"; `file-upload.test.ts`: "stores one document and spends the link: single use"; `file-upload.test.ts`: "lets only one of two uploads at once through" |
 | dossier-9 | T | A stored row no confirmation committed (a refusal after the write whose delete failed) is delivered, exported or given an upload link as a confirmed record. | The store keeps a confirmed mark beside each record, set only after the filing committed; `deliverRecord`, `exportSubject` and `createUploadLink` read only marked records, and an erasure still deletes the row. | covered | `intake-confirmed-flag.test.ts`: "skips a stored row no confirmation committed: no delivery, no export, no upload link; an erasure still deletes it" |
+| dossier-10 | I | A read-back digest a host logs or keeps lets someone test guesses at a short sensitive value it covers. | The digest `intakeReadBack` gives the host, and `confirmIntake` takes, is keyed under the knowledge key and bound to the call. | covered | `intake-readback-keyed.test.ts`: "matches no unkeyed digest of any guess at a sensitive value"; `intake-readback-keyed.test.ts`: "is bound to the call: the same draft on two calls reads back to two digests" |
 
 ### Paylink
 
@@ -1258,6 +1281,7 @@ The hash-chained ledger, receipts and consent (`src/prove/`).
 | trace-11 | R | A caller withdraws consent and nothing records it. | `revokeConsent` records a revocation by voice, text or dashboard in the `ConsentStore` and the ledger, once, even after the call is gone. | covered | `engine.test.ts`: "stores each consent, and revokes one by text after the call ended, once, in the ledger"; `engine.test.ts`: "never writes consent.revoked before its consent.recorded, even with the recorded entry still pending" |
 | trace-12 | R | An auditor cannot take the ledger out in a verifiable form. | `exportLedger` writes NDJSON with an ES256-signed trailer and a cursor, and `verifyLedgerExport` detects a changed, removed or replaced entry and a run that does not continue the previous one. | covered | `prove.test.ts`: "yields one canonical entry per line and a signed trailer with the head"; `prove.test.ts`: "detects a changed, removed or replaced entry, and a changed trailer"; `prove.test.ts`: "refuses a run that does not continue the previous one" |
 | trace-13 | R | A call record is removed while ledger entries it holds are still pending, and they are lost with it (a `consent.recorded`). | `removeCall` flushes first and refuses while the outbox is not empty; `flushPending` keeps listing the call until it is. | covered | `call-removal.test.ts`: "refuses while the outbox holds an entry, keeps the call listed for the background flush, and removes it once flushed" |
+| trace-14 | T | A ledger whose stored entries were changed outside the engine is counted into a monthly report, and the receipt key signs the changed figures. | `monthlyReport` verifies the listed entries from the ledger's base and requires them to reach its head before it counts anything. A writer who recomputes the chain to a new head is caught only by an anchor (trace rows on `anchorLedger`). | covered | `report-chain.test.ts`: "refuses a listing whose entries were changed in storage"; `report-chain.test.ts`: "refuses a listing that drops an entry, or stops short of the head"; `report-chain.test.ts`: "refuses a listing whose entries were reordered in storage" |
 
 ### Gate
 
@@ -1424,6 +1448,7 @@ Hosted payment links (the package's Stripe Checkout adapter, `district-assurance
 | paymentlinks-5 | E | A live key runs in test mode or a test key in live mode, or a live payment is taken on the wrong mode's session. | Each adapter is built for one Stripe mode: `assertStripeKey` takes only that mode's `sk_` or `rk_` key, with a fixed message that never quotes it; session ids must be that mode's (`cs_test_` or `cs_live_`) and every answer's `livemode` that mode's; the basil API version (kept to replay the recorded runs) is refused in live mode. Left to the host: the client it passes to `StripeCheckoutLinks` must be in the adapter's `mode` (a structural client cannot be asked its key; `fetchStripeClient` checks it with `assertStripeKey`), since a client of the other mode would have Stripe create the session before the adapter refuses the answer. | covered | `stripe-package.test.ts`: "⛔ refuses a live key in test mode and a test key in live mode, by name"; `stripe-package.test.ts`: "⛔ refuses publishable keys, webhook secrets, short keys, whitespace and non-strings, never quoting them"; `stripe-package.test.ts`: "⛔ refuses a cs_test_ id in live mode and a cs_live_ id in test mode, before anything is sent"; `stripe-package.test.ts`: "⛔ endive by default; basil in test mode only (the recordings), never in live mode" |
 | paymentlinks-6 | T | A link is closed when the wait ends but the payer paid at that moment, or a retried close throws on a link already closed. | `expire` sends no idempotency key (Stripe would answer a saved failure to every retry) and reads back what Stripe holds after any answer: `expired` (this call's answer shows the close), `already_expired` (idempotent; never claimed for this call without its answer), `complete` (the payment won the race) or `open`; a session still open after a 429, a 5xx or a lost answer is a retryable error, another refusal is not. | covered | `stripe-package.test.ts`: "⛔ is idempotent: an already-expired session (Stripe's 400) answers already_expired, never throws"; `stripe-package.test.ts`: "⛔ tells a payment that won the race (complete) from an expire, on a 400 or on a 200 that did not expire"; `stripe-package.test.ts`: "⛔ surfaces a 5xx, a 429 or a lost answer as a retryable StripeAdapterError, and another 4xx as not retryable, when the session reads open"; `stripe-package.test.ts`: "⛔ after a 5xx or a lost answer, reads the session back: a close or a payment that took effect is answered, an unreadable session throws the expire's error" |
 | paymentlinks-7 | I | Stripe's error message, which can quote part of a key, reaches a log or a caller. | `StripeAdapterError` and `StripeHttpError` carry the step, the HTTP status and Stripe's error type and code when they are plain words, never Stripe's message or anything shaped like a key. | covered | `stripe-package.test.ts`: "names the step, status, type and code only, never Stripe's message"; `stripe-package.test.ts`: "⛔ throws StripeHttpError with the status, type and code only, never Stripe's message" |
+| paymentlinks-8 | I | A mistyped or configured API base sends the Stripe secret key to another host. | `fetchStripeClient` sends the key only to `https://api.stripe.com` on the default port, and to the loopback address only with `allowLoopbackForTests`. | covered | `stripe-package.test.ts`: "sends the key to Stripe's API host only, and to the loopback address only when a test allows it" |
 
 ### SavedCards
 
@@ -1529,6 +1554,7 @@ Told when a caller enters a duress PIN, so the business can alert someone away f
 | duressnotifier-1 | I | The caller, or someone listening, can tell the alarm went off. | The caller gets the same answer, level, events and receipt as for the normal PIN, and the reply never waits for the notifier. | covered | `verify-duress.test.ts`: "gives the same answer, level, grant, events and receipt as the normal PIN"; `verify-duress-hostile.test.ts`: "answers the caller before the notifier runs at all" |
 | duressnotifier-2 | D | A failing or slow notifier, or a failed ledger write, loses the alert. | The alert is owed in the same write as the entry and retried until the notifier answers, with the same alert id. | covered | `verify-duress.test.ts`: "keeps an alert owed until the notifier answers, and retries it on the next write, on flushLedger and on the host's sweep"; `verify-duress-hostile.test.ts`: "1. ledger append fails on the factor write: alert still goes out" |
 | duressnotifier-3 | I | The alert carries the PIN. | The alert names the workspace, subject, call and time, never the PIN. | covered | `verify-duress.test.ts`: "is told of every duress entry, after the write and off the response path, with an alert id, the workspace, the subject, the call and the time, never the PIN" |
+| duressnotifier-4 | D | A subject flagged while the duress PIN was on calls after it is turned off and the notifier removed: the alert is owed and silently never sent. | An engine with no `duressNotifier` refuses to answer for a call that owes an alert, and the host's sweep reports the call as failed, until an engine that has one sends it. | covered | `verify-duress-flag-hostile.test.ts`: "G5b an alert owed on an engine with no duressNotifier (the PIN turned off) is refused, never answered 0, until an engine that has one sends it" |
 
 ### FieldCipher
 
@@ -1550,6 +1576,17 @@ Tells the business that someone is locked out, best effort; the ledger stays the
 | notifier-1 | D | A notifier that throws, rejects or hangs blocks the call or the ledger. | Notices go out after the ledger entry, and a failing notifier never blocks either. | covered | `verify-lockout-alerts.test.ts`: "go out only after the ledger entry is written"; `verify-lockout-alerts.test.ts`: "never block the call or the ledger when the notifier throws, rejects or hangs, or the bookkeeping fails" |
 | notifier-2 | I | A notice carries an account number, a phone number or what the caller keyed. | A notice names the counter and its keyed hash, never a value. | covered | `verify-lockout-alerts.test.ts`: "tell the business once per lock, however many attempts and engines it refuses, with the counter and never a value"; `verify-lockout-alerts.test.ts`: "name the calling number by its keyed hash, and tell a wait after a failure as well as a hard lock" |
 | notifier-3 | D | An attacker runs up waits so a hard lock's notice is lost in the noise. | Hard locks' notices are kept apart from waits'. | covered | `verify-lockout-alerts.test.ts`: "keep the hard locks' notices apart from the waits', so waits an attacker runs up never hide a hard lock (review)" |
+| notifier-4 | R | A guesser times the entry that reaches a hard lock with a hang-up or injected content, so the lock is neither in the ledger nor told. | A hard lock an entry reaches is written, and told, whether or not the entry itself counts, naming the counter that entry counted. | covered | `verify-lock-stale.test.ts`: "is written and told when the call ends while the entry is judged"; `verify-lock-stale.test.ts`: "is written and told for a right PIN whose call ended while it was judged, whose attempt stays counted"; `verify-lock-stale.test.ts`: "is written and told when its failure locked the subject and another attempt locked the number before it was judged"; `l2fx-d3-callback.test.ts`: "still writes the hard lock its counted failure reached on the subject"; `l2fx-d3-callback.test.ts`: "still writes it when untrusted content voided the request while it was decided"; `l3-review-threads.test.ts`: "tells a hard lock of the hidden keypad_knowledge counter, reached by a spoken failure, as the keypad's"; `verify-lock-stale.test.ts`: "is written on its own when the judge throws on a call that ended while it was judged"; `verify-lock-stale.test.ts`: "names the counter it counted when untrusted content entered and verification restarted on another account while it was judged"; `verify-accessibility.test.ts`: "tells the business of a keypad lock reached by a spoken guess as the keypad's, the counter a member unlocks" |
+
+### DocumentStore
+
+Upload links and the documents they bring in (`createUploadLink`, `acceptUpload`), as the engine's
+`documents` adapter.
+
+| Id | STRIDE | Threat | Control | Status | Proof |
+|---|---|---|---|---|---|
+| documentstore-1 | I | A subject's uploaded documents outlive their erasure, and are missing from their export. | With the adapter, the export lists the documents uploaded to the subject's records (metadata, never bytes), and the erasure deletes them with those records; a store that cannot list or delete is refused when the engine is built; a retried erasure finishes the delete. | covered | `subject-documents.test.ts`: "are listed in the export without their bytes, then erased with their records, and a link open at the erase brings nothing in"; `subject-documents.test.ts`: "is refused when it cannot list or delete a record's documents"; `subject-documents.test.ts`: "are erased by a retried erasure whose document delete failed the first time" |
+| documentstore-2 | T | An upload link still open at the erasure, a link being created, or an upload already claimed and being scanned or stored, adds a document to a record the business erased. | The erasure deletes the records' upload links, used or not, before and after their records; a link whose record is gone once stored is deleted and refused; an upload whose link is gone before its expiry stores nothing, or deletes the record's documents once stored. | covered | `subject-documents.test.ts`: "are listed in the export without their bytes, then erased with their records, and a link open at the erase brings nothing in"; `subject-documents.test.ts`: "stores nothing when the erasure lands while the document is scanned"; `subject-documents.test.ts`: "deletes the document when the erasure lands as it is stored"; `subject-documents.test.ts`: "deletes a link stored as the erasure deletes the record, and refuses it"; `subject-documents.test.ts`: "deletes a link stored after the erasure deleted the record's documents but before its records" |
 
 ## Left to the host
 

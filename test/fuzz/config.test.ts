@@ -45,6 +45,7 @@ const ADAPTERS: Record<AdapterName, true> = {
   fieldCipher: true,
   consents: true,
   anchor: true,
+  documents: true,
 };
 const ALL_ADAPTERS = Object.keys(ADAPTERS) as AdapterName[];
 

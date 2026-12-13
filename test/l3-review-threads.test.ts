@@ -15,7 +15,7 @@ import { deliverRecord } from "../src/file/delivery.ts";
 import { validateForm, type IntakeForm } from "../src/file/intake.ts";
 import { problemMessage } from "../src/core/module.ts";
 import { FakeFieldCipher, FakeRecordDelivery, MemoryConsentStore, MemoryRecordStore } from "../src/testing/fakes.ts";
-import { FakeDuressNotifier, TEST_KNOWLEDGE_KEY, createTestEngine, testSubject, type TestEngine } from "../src/testing/index.ts";
+import { FakeDuressNotifier, FakeNotifier, TEST_KNOWLEDGE_KEY, createTestEngine, testSubject, type TestEngine } from "../src/testing/index.ts";
 import { hiddenCounterKey } from "../src/verify/duress-flag.ts";
 import { subjectKeyFor } from "../src/verify/knowledge.ts";
 import { ACCOUNT, DOB, PHONE_ON_FILE, PIN, confirmAmount, heard, rejects, setup, testConfig, verifiedCall, waitOut, wording } from "./helpers.ts";
@@ -346,6 +346,21 @@ describe("L3 review: a spoken answer that carries keypad fields", () => {
     for (let i = 0; i < DEFAULT_LOCKOUT.lockAfterFailures; i++) await t.counters.recordFailure(hiddenKeypad, t.clock.now().toISOString(), since(t));
     const callId = await verifying(t);
     assert.deepEqual(await t.engine.submitFactor(callId, "spoken_knowledge", { postal_code: POSTAL, dob: DOB }), { matched: false, locked: true });
+  });
+
+  it("tells a hard lock of the hidden keypad_knowledge counter, reached by a spoken failure, as the keypad's", async () => {
+    const notifier = new FakeNotifier();
+    const t = setup({ config: config(["dob"], true), adapters: { duressNotifier: new FakeDuressNotifier(), notifier } });
+    t.records.putSubject("ws_test", testSubject(TEST_KNOWLEDGE_KEY, { accountNumber: ACCOUNT, phoneOnFile: PHONE_ON_FILE, knowledge: { dob: DOB, postal_code: POSTAL }, pin: PIN }));
+    for (let i = 1; i < DEFAULT_LOCKOUT.lockAfterFailures; i++) await t.counters.recordFailure(hiddenKeypad, t.clock.now().toISOString(), since(t));
+    t.clock.advance(1);
+    const callId = await verifying(t);
+    assert.deepEqual(await t.engine.submitFactor(callId, "spoken_knowledge", { postal_code: POSTAL, dob: "19700101" }), { matched: false, locked: true });
+    for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
+    assert.deepEqual(
+      notifier.notices.map((n) => [n.factor, n.scope, n.key, n.hard]),
+      [["keypad_knowledge", "subject", SUBJECT, true]],
+    );
   });
 
   it("counts a failure under the hidden keypad_knowledge counter, and a pass resets it", async () => {

@@ -901,7 +901,9 @@ export async function submitFactor(rt: EngineRuntime, module: BadgeModule, callI
   const recorded = await recordFailures(counters, lockout, keys, at);
   // Another attempt, on this call or another, locked the subject or number since they were read.
   // This entry is not judged, so it gives back the call's attempt it reserved, like one refused up front.
+  // A hard lock its failure already reached on a counter before that one stands, and is written.
   if (recorded.raced !== null) {
+    if (recorded.hard !== null) await noteHardLock(rt, callId, kind, recorded.hard, recorded.hardKey!);
     await rt.update(callId, (draft) => {
       const s = draft.slice<BadgeSlice>(BADGE);
       s.attempts[kind] = Math.max(0, s.attempts[kind]! - 1);
@@ -911,6 +913,17 @@ export async function submitFactor(rt: EngineRuntime, module: BadgeModule, callI
   }
   const hiddenAfter = hidden === null ? null : await counters.recordFailure(hidden, at.toISOString(), hiddenWindowStart(lockout, at));
   const keypadAfter = hiddenKeypad === null ? null : await counters.recordFailure(hiddenKeypad, at.toISOString(), hiddenWindowStart(lockout, at));
+  // A hard lock this failure reached, on the counters across calls or a hidden one: never for a pass, which forgets them.
+  const keypadHiddenLock = keypadAfter === null ? null : hiddenHardLock(lockout, keypadAfter, at);
+  const hardLock = (): Lock | null => recorded.hard ?? (hiddenAfter === null ? null : hiddenHardLock(lockout, hiddenAfter, at)) ?? keypadHiddenLock;
+  // The counter a lock notice names: the one this entry counted that locked (for a shared spoken
+  // answer, possibly the keypad's), whatever the call's verification names by the time it is
+  // written; a hidden lock (always on the subject, which a hidden counter needs) is named as the
+  // factor's on the subject, the keypad's when the shared keypad's hidden counter locked.
+  const lockCounter = (lock: Lock): AttemptCounterKey =>
+    lock === recorded.hard
+      ? recorded.hardKey!
+      : { workspaceId: rt.workspaceId, factor: lock === keypadHiddenLock ? "keypad_knowledge" : kind, scope: "subject", key: current.subjectKey! };
   const input = { workspaceId: rt.workspaceId, subjectKey: reserved.subjectKey, subject: reserved.subject, entry, hmac: (d: string) => rt.hmac(d), locale: reserved.locale };
   let outcome: PinOutcome;
   try {
@@ -929,6 +942,9 @@ export async function submitFactor(rt: EngineRuntime, module: BadgeModule, callI
     // and the error reaches the host. The attempt stays counted, so an entry crafted to make a judge
     // throw never gives a free try. The ledger notes the failure, as the success path would, only on
     // the same verification of a call still open; a note refused or failed never hides the error.
+    // A hard lock the counted attempt reached stands all the same, and is written either way.
+    // Its own write, after the note: a note saved whose ledger append then failed is in the outbox,
+    // and a lock queued with it would be written twice by a second try.
     await rt
       .update(callId, (draft) => {
         assertSameVerification(draft.slice<BadgeSlice>(BADGE), reserved.epoch);
@@ -936,6 +952,8 @@ export async function submitFactor(rt: EngineRuntime, module: BadgeModule, callI
         draft.emit("verification.factor_error", "code", { kind });
       })
       .catch(() => undefined);
+    const locked = hardLock();
+    if (locked !== null) await noteHardLock(rt, callId, kind, locked, lockCounter(locked));
     throw error;
   }
   // Only an entry of the duress PIN itself sets the flag. A pass that is a duress entry because the
@@ -952,8 +970,7 @@ export async function submitFactor(rt: EngineRuntime, module: BadgeModule, callI
   // events, the receipt and the counters across calls. Only the call record's `duress` and the PIN
   // entry's keyed tag differ.
   const passed = outcome !== "fail";
-  const hard =
-    passed ? null : (recorded.hard ?? (hiddenAfter === null ? null : hiddenHardLock(lockout, hiddenAfter, at)) ?? (keypadAfter === null ? null : hiddenHardLock(lockout, keypadAfter, at)));
+  const hard = passed ? null : hardLock();
   let stale: EngineError | null = null;
   let failed: { error: unknown } | null = null;
   // The id the pass's cleanup was saved under, from the write's last run.
@@ -1004,7 +1021,7 @@ export async function submitFactor(rt: EngineRuntime, module: BadgeModule, callI
         keepOwed(s, [...owedCleanups(s), owed]);
       }
       draft.emit("verification.factor", "code", { kind, passed }, kind === "pin" ? outcome : undefined);
-      if (hard !== null) draft.emit("verification.locked", "code", { kind, scope: hard.scope, hard: true, until: hard.until });
+      if (hard !== null) draft.emit("verification.locked", "code", { kind, scope: hard.scope, hard: true, until: hard.until }, undefined, lockCounter(hard));
       return null;
     });
   } catch (error) {
@@ -1014,14 +1031,31 @@ export async function submitFactor(rt: EngineRuntime, module: BadgeModule, callI
   }
   // A duress PIN entry flags its subject, even a stale one: durable and hidden, before the visible reset.
   if (pinDuress) await flagDuressUnlessCleared(counters, rt.workspaceId, current.subjectKey!, clears);
-  // A stale entry's failure stays counted across calls, as for any entry that was not accepted.
-  if (stale !== null) throw stale;
+  // A stale entry's attempt stays counted across calls, as for any entry that was not accepted (a
+  // pass too: its cleanup is owed only once saved), and a hard lock it reached stands: written on
+  // its own, as the applied entry's write would have.
+  if (stale !== null) {
+    const locked = hardLock();
+    if (locked !== null) await noteHardLock(rt, callId, kind, locked, lockCounter(locked));
+    throw stale;
+  }
   // Only once the result is saved: a write that failed after saving it (the ledger) still owes the
   // cleanup, a pass refused before saving owes none. The number keeps its failures but this
   // attempt's own: they may be against other accounts, so a pass on this one must not clear them.
   if (passed) await settleForget(rt, callId, owedId);
   if (failed !== null) throw failed.error;
   return { matched: passed, locked: !passed && (reserved.last || hard !== null) };
+}
+
+/**
+ * Writes a hard lock an entry reached when the entry's own write did not (it went stale, or its
+ * judge threw): the lock stands either way, so the ledger and the lock notice show it. On an ended call too. A write that fails leaves it unwritten, and the entry's own
+ * error still reaches the host.
+ */
+async function noteHardLock(rt: EngineRuntime, callId: string, kind: string, lock: Lock, counter: AttemptCounterKey): Promise<void> {
+  await rt
+    .update(callId, (draft) => draft.emit("verification.locked", "code", { kind, scope: lock.scope, hard: true, until: lock.until }, undefined, counter))
+    .catch(() => undefined);
 }
 
 /**

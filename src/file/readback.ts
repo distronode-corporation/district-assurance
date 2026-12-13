@@ -22,8 +22,9 @@ export interface ReadBack {
   text: string;
   /**
    * SHA-256 over the text and the record digest of the values, so a change to any value, a
-   * sensitive one included, changes it. It tells no more about the values than the record digest
-   * a receipt carries.
+   * sensitive one included, changes it. From `buildReadBack` it is unkeyed, over the values in the
+   * clear: not one to log or keep. `Engine.intakeReadBack` gives it keyed under the knowledge key
+   * and bound to the call, and that is the digest `confirmIntake` takes.
    */
   digest: string;
 }

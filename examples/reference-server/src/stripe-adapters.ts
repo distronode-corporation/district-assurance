@@ -213,7 +213,9 @@ export function testModeCheckout(
   const client = fetchStripeClient(apiKey, {
     mode: "test",
     timeoutMs: options.timeoutMs ?? 15_000,
-    ...(options.apiBase === undefined ? {} : { apiBase: options.apiBase }),
+    // An apiBase is given only by the demo's tests and replays, which point it at a local fake: the
+    // client still refuses any host but Stripe's and the loopback address.
+    ...(options.apiBase === undefined ? {} : { apiBase: options.apiBase, allowLoopbackForTests: true }),
     ...(options.apiVersion === undefined ? {} : { apiVersion: options.apiVersion }),
   });
   return new StripeCheckoutLinks(client, {

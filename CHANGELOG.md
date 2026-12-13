@@ -26,6 +26,9 @@ higher and only for the amount the caller heard and confirmed. It is off unless 
 on, and the package ships no real provider adapter for it, so nothing changes for anyone who does
 not bring one.
 
+Key handling, subject requests and the ledger's reports are tightened. A few calls that used to
+go through quietly now refuse with a clear error; each is listed below with what to change.
+
 ### Added
 
 - **A bind address for the reference server.** `HOST` sets the address `npm run ui` and
@@ -73,6 +76,12 @@ not bring one.
   digest, so a host can pull a pinned digest and check it with `gh attestation verify`. A dry
   run builds the image and pushes nothing (#201).
 
+- **Uploaded documents go with their subject.** A host that takes uploads can give the engine
+  its `DocumentStore` as the new `documents` adapter. A subject's export then lists the documents
+  uploaded to their records (never the bytes), and an erasure deletes them along with those
+  records' upload links. The store needs `listRecordDocuments` and `deleteRecordDocuments`, which
+  `MemoryDocumentStore` has; the engine is not built with a store that lacks them.
+
 ### Changed
 
 - **The demo UI also answers the address a connection arrived on.** With its port, the IP address
@@ -112,8 +121,29 @@ not bring one.
   rather than 11.0.8 to avoid GHSA-3924-r96c-gp9w, which covers 11.0.6 to 11.0.9. The package
   installs none of them, so nothing changes for anyone who uses it (#214).
 
+- **`createEngine` refuses the published test key.** `TEST_KNOWLEDGE_KEY` from
+  `district-assurance/testing` is now taken only by an engine `createTestEngine` builds. A test
+  that called `createEngine` with it should use `createTestEngine` or a key of its own.
+- **The Stripe client sends the key to Stripe only.** `fetchStripeClient` takes
+  `https://api.stripe.com` as its `apiBase`, and the loopback address only with the new
+  `allowLoopbackForTests` option. A test pointed at a local fake passes that option.
+- **The read-back digest is keyed.** The digest `intakeReadBack` returns, which `confirmIntake`
+  takes back, is now keyed and bound to its call, so it is safe to log. A host that passed the
+  digest from `intakeReadBack` changes nothing; `buildReadBack`'s own digest is unchanged and is
+  not accepted by `confirmIntake`.
+- **Monthly reports check the ledger first.** `monthlyReport` verifies the chain it reads, from the
+  ledger's base to its head, and refuses with `precondition_failed` when it does not verify.
+- **A duress alert with nowhere to go is reported.** `deliverDuressAlerts` refuses with
+  `precondition_failed` for a call that owes a duress alert on an engine without a
+  `duressNotifier`, instead of answering 0. Keep the notifier wired while any subject may still be
+  flagged.
+
 ### Fixed
 
+- **Every hard lock is in the ledger and told.** A lock reached by an entry that did not count
+  (the call ended, or verification restarted, while it was judged, or its judge threw) is now
+  written as `verification.locked` and told to the `Notifier`, naming the counter that entry
+  counted.
 - **The demo UI's Stripe webhooks take only its own secrets.** `npm run ui` and `npm run demo`
   make random signing secrets at each start and sign their scripted events with them, so the
   webhook routes no longer accept the secret the demo used to publish. The `DEMO_SECRET` and

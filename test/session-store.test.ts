@@ -10,9 +10,9 @@ import type { AuditInput, SessionStore, WriteHint } from "../src/core/adapters.t
 import { MemoryAuditLedger, verifyChain } from "../src/prove/ledger.ts";
 import type { JsonValue } from "../src/core/canonical.ts";
 import { MemorySessionStore } from "../src/core/session-store.ts";
-import { MAX_WRITE_ATTEMPTS, createEngine } from "../src/engine.ts";
+import { MAX_WRITE_ATTEMPTS } from "../src/engine.ts";
 import { buildAmountReadBack } from "../src/pay/amount.ts";
-import { TEST_KNOWLEDGE_KEY, generateTestSigner, sessionStoreContract } from "../src/testing/index.ts";
+import { createTestEngine, generateTestSigner, sessionStoreContract } from "../src/testing/index.ts";
 import { ACCOUNT, DOB, heard, rejects, setup, testConfig } from "./helpers.ts";
 
 describe("MemorySessionStore passes the SessionStore contract", () => {
@@ -53,14 +53,13 @@ class ContendedStore extends MemorySessionStore {
 describe("engines sharing one session store", () => {
   it("runs one call across two engines, with one attempt budget between them", async () => {
     const t = setup();
-    const other = createEngine({
-      workspaceId: "ws_test",
-      knowledgeKey: TEST_KNOWLEDGE_KEY,
+    // A second engine of the same workspace: built by createTestEngine, the one way an engine takes the test key.
+    const other = createTestEngine({
       config: testConfig(),
       clock: t.clock,
       ids: t.ids,
       adapters: { ledger: t.ledger, sessions: t.sessions, records: t.records, identity: t.identity, carrier: t.carrier, messages: t.messages, payments: t.payments, pinVerifier: t.pinVerifier, counters: t.counters, signer: generateTestSigner() },
-    });
+    }).engine;
     const { callId } = await t.engine.startCall();
     await other.beginVerification(callId, { accountNumber: ACCOUNT });
     assert.equal((await t.engine.submitKeypad(callId, { dob: "1" })).matched, false);

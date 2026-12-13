@@ -31,9 +31,23 @@ async function readBackOf(t: { engine: { intakeReadBack(callId: string): Promise
   return t.engine.intakeReadBack(callId).then((r) => r.digest, () => "0".repeat(64));
 }
 
+/** A host's own key for engines built with createEngine, which refuses the published test key. Not a secret. */
+const HOST_KEY = "host-knowledge-key-not-a-secret-1";
+
 describe("Engine construction", () => {
+  it("refuses the published test knowledge key, as a string or as bytes, unless createTestEngine built the engine", () => {
+    const base = { workspaceId: "w", adapters: { ledger: new MemoryAuditLedger() }, config: { ...defaultConfig(), modules: { trace: { settings: { receipts: false } } } } };
+    for (const knowledgeKey of [TEST_KNOWLEDGE_KEY, new TextEncoder().encode(TEST_KNOWLEDGE_KEY)]) {
+      assert.throws(() => createEngine({ ...base, knowledgeKey }), rejects("invalid_input", /published test key/));
+    }
+    // Another key of the same length, and a longer one starting with it, are a host's own.
+    assert.equal(createEngine({ ...base, knowledgeKey: TEST_KNOWLEDGE_KEY.replace("t", "T") }).workspaceId, "w");
+    assert.equal(createEngine({ ...base, knowledgeKey: `${TEST_KNOWLEDGE_KEY}-2` }).workspaceId, "w");
+    assert.equal(createTestEngine({ config: base.config }).engine.workspaceId, "ws_test");
+  });
+
   it("refuses a short key, an empty workspace, a missing ledger and a bad config", () => {
-    const base = { workspaceId: "w", knowledgeKey: TEST_KNOWLEDGE_KEY, adapters: { ledger: new MemoryAuditLedger() }, config: { ...defaultConfig(), modules: { trace: { settings: { receipts: false } } } } };
+    const base = { workspaceId: "w", knowledgeKey: HOST_KEY, adapters: { ledger: new MemoryAuditLedger() }, config: { ...defaultConfig(), modules: { trace: { settings: { receipts: false } } } } };
     assert.throws(() => createEngine({ ...base, knowledgeKey: "short" }), /at least 16 bytes/);
     assert.throws(() => createEngine({ ...base, knowledgeKey: new Uint8Array(15) }), /at least 16 bytes/);
     assert.throws(() => createEngine({ ...base, workspaceId: "" }), rejects("invalid_input", /workspaceId must be a non-empty string/));
@@ -139,9 +153,9 @@ describe("Engine construction", () => {
 
   it("checks a null config instead of using the default, and refuses one that is not plain data", () => {
     const adapters = { ledger: new MemoryAuditLedger() };
-    assert.throws(() => createEngine({ workspaceId: "w", knowledgeKey: TEST_KNOWLEDGE_KEY, adapters, config: null }), (e: unknown) => e instanceof ConfigError && e.problems[0] === "the config must be an object");
+    assert.throws(() => createEngine({ workspaceId: "w", knowledgeKey: HOST_KEY, adapters, config: null }), (e: unknown) => e instanceof ConfigError && e.problems[0] === "the config must be an object");
     assert.throws(
-      () => createEngine({ workspaceId: "w", knowledgeKey: TEST_KNOWLEDGE_KEY, adapters, config: { ...defaultConfig(), revision: () => "x" } }),
+      () => createEngine({ workspaceId: "w", knowledgeKey: HOST_KEY, adapters, config: { ...defaultConfig(), revision: () => "x" } }),
       (e: unknown) => e instanceof ConfigError && e.problems[0] === "the config must be plain JSON data",
     );
   });
@@ -175,7 +189,7 @@ describe("Engine construction", () => {
   it("runs on the system clock, random ids and an in-memory session store by default", async () => {
     const engine = createEngine({
       workspaceId: "w",
-      knowledgeKey: TEST_KNOWLEDGE_KEY,
+      knowledgeKey: HOST_KEY,
       adapters: {
         identity: new FakeIdentityProvider(),
         carrier: new FakeCarrierSignals(),
