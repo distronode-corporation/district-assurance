@@ -409,7 +409,10 @@ most 5 per subject and 10 per calling number in 24 hours, 60 seconds apart, coun
 engines in the shared `CodeStore` before the text goes out (tested). A refused send answers exactly
 like a sent one, with a code that never matches and the same tries and expiry, and in the same
 steps: the answer never waits for the SMS adapter, which runs after the reply, so its time cannot
-tell a sent code from a refused one (tested). The line never tells a caller that a limit was hit or
+tell a sent code from a refused one (tested). The host's own code can read which it was
+(`textCodeStatus`): a send that failed, or that was never claimed on the call within its hold, reads
+as `refused` even when the failure could not be recorded, so a host is not left waiting for a text
+that never went out (tested). It is for the host only, never the caller or the model. The line never tells a caller that a limit was hit or
 which one (tested); the ledger says why. A withheld calling number is held to the per-subject limit
 only. One-time access codes count against the same per-subject limit in the same `CodeStore`, so the
 two kinds of code share one budget; a limited request texts nothing (tested). Access codes are not
@@ -858,8 +861,9 @@ clear: every match in a run (13 to 19 digits that pass the Luhn check, starting 
 numeral or spoken number) is inside what is removed, a false match before the card included, and
 SINs and health card numbers are found the same way (tested). Intake refuses a value carrying a
 card number, in a text field or a number field, and the ledger refuses detail carrying one, in a
-string, a number (and an integer of card-number length too large to be held exactly) or an object
-key (tested). Keypad card capture is not built: it is planned only through a PCI-certified carrier
+string, a number or an object key (tested). An integer too large to be held exactly, above
+`Number.MAX_SAFE_INTEGER` and up to and including 10^19, is refused whatever its digits, since they
+were rounded before the check (tested). Keypad card capture is not built: it is planned only through a PCI-certified carrier
 service on a call path where tones never reach this engine (PAY-6), after an assessor's scoping.
 Nothing here is a PCI DSS attestation; a host's scope depends on its whole call path.
 
@@ -884,7 +888,9 @@ still verifies after it (tested). The ring publishes only public P-256 members a
 with a private part, two keys with one kid, or a kid that matches no signer (tested). Anyone can
 check a receipt without this package with `scripts/verify-receipt.mjs`, which has no dependencies,
 refuses a key set fetched over plain http from another machine, and reports a tampered receipt as
-invalid (tested). A step's ledger entries are saved with the step itself (an outbox in the call
+invalid (tested). The engine's `checkReceipt`, that script and the reference server's page all
+refuse a signed document that is not a receipt, one without `v` 1 and string `receiptId`, `callId`
+and `workspaceId`, even when a receipt key signed it (tested). A step's ledger entries are saved with the step itself (an outbox in the call
 record) and appended by event id, once each; a ledger that fails leaves them pending, and the next
 write or `flushLedger` appends them, so no saved step is ever missing from the ledger for good
 (tested). A call nobody writes again is caught up by `flushPending`, a background flush the host

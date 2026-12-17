@@ -1371,8 +1371,10 @@ an entry that is not an object (storage can hand back anything) is reported at t
 as `seq`, never thrown on.
 An entry that canonical JSON cannot hash (a stored number changed to `1e999` reads as Infinity) is
 reported as a wrong `hash`, never thrown.
-`chainEntry` refuses a detail in which any string (other than a 64-character hex digest) contains
-a card number. An `AuditLedger` lists `list(fromSeq?, limit?)`: the entries with `seq` at or after
+`chainEntry` refuses a detail in which any string (other than a 64-character hex digest), object
+key or number, read as its decimal text, contains a card number. It also refuses an integer above
+`Number.MAX_SAFE_INTEGER` and up to and including 10^19, whatever its digits: it was rounded before
+it got there, and the largest 19-digit integers round to 10^19. An `AuditLedger` lists `list(fromSeq?, limit?)`: the entries with `seq` at or after
 `fromSeq`, in order, at most `limit` (an integer of 1 or more) when it is given, read as one page,
 so a large ledger is walked page by page; `MemoryAuditLedger` throws a TypeError for any other
 `limit`. Three optional methods, for a ledger that prunes (below): `base()` answers the last pruned
