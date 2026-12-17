@@ -227,6 +227,7 @@ describe("the publish job's egress and the pinned Node.js", () => {
       "rekor.sigstore.dev:443",
       "results-receiver.actions.githubusercontent.com:443",
       "*.actions.githubusercontent.com:443",
+      "release-assets.githubusercontent.com:443",
     ]);
     assert.ok(stepNames(publish)[0] === "step-security/harden-runner", "the first step, before anything reaches the network");
   });
@@ -245,7 +246,7 @@ describe("the publish job's egress and the pinned Node.js", () => {
     assert.match(supplyChain, new RegExp(`node-version: ${pinned[1]!.replaceAll(".", "\\.")}\\n`));
   });
 
-  it("stops the publish before setup-node when the runner does not have the pinned Node.js", { skip: unix }, () => {
+  it("warns before setup-node, without stopping, when the runner does not have the pinned Node.js", { skip: unix }, () => {
     const names = stepNames(publish);
     assert.ok(names.indexOf("The pinned Node.js is on the runner") < names.indexOf("actions/setup-node"), names.join(" | "));
     const check = script(step(publish, "The pinned Node.js is on the runner"));
@@ -254,9 +255,11 @@ describe("the publish job's egress and the pinned Node.js", () => {
       for (const v of have) mkdirSync(join(cache, "node", v), { recursive: true });
       return runStep(check, {}, { RUNNER_TOOL_CACHE: cache, NODE_VERSION: "24.22.3" });
     };
-    assert.equal(at(["24.22.3"]).code, 0);
+    const present = at(["24.22.3"]);
+    assert.equal(present.code, 0);
+    assert.equal(present.summary, "");
     const missing = at(["24.23.0"]);
-    assert.equal(missing.code, 1);
-    assert.match(missing.out, /Node\.js 24\.22\.3 is not in this runner's tool cache \(it has: 24\.23\.0 \)/);
+    assert.equal(missing.code, 0, "a rerun of a tagged release still finishes");
+    assert.match(missing.summary, /Node\.js 24\.22\.3 is not in this runner's tool cache \(it has: 24\.23\.0 \): setup-node downloads it/);
   });
 });

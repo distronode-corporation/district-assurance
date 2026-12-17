@@ -116,9 +116,10 @@ permissions:
   contents: read
 
 # The Node.js every job here builds, packs and publishes with: one exact version, the one the
-# ubuntu-24.04 runner image already has, so no job downloads Node (the publish job's egress
-# allow-list has no host for that download). When the image moves on, the publish job's first
-# check fails with the version to move to; move this pin and ci.yml's together.
+# ubuntu-24.04 runner image already has, so no job normally downloads Node. When the image moves
+# on, setup-node downloads this version (the publish job allows that download's host, so a rerun
+# of a tagged release still finishes) and the publish job says so in its summary: move this pin,
+# and ci.yml's and supply-chain.yml's, to the runner's version in the next release.
 env:
   NODE_VERSION: 24.22.3
 
@@ -594,7 +595,10 @@ jobs:
       # npm provenance), and the Actions service (the OIDC token, from a host whose name changes
       # between runs, and the artifact upload). The upload's blob storage host also changes
       # between runs (productionresultssa<N>.blob.core.windows.net); harden-runner allows GitHub's
-      # own Actions storage hosts without a listing, as its audit log shows it fetching them.
+      # own Actions storage hosts without a listing, as its audit log shows it fetching them. And
+      # release-assets.githubusercontent.com, only for setup-node to download the pinned Node.js
+      # when the runner image no longer has it: a real CI run's audit log shows that download
+      # reaching it (with github.com and api.github.com, already listed).
       - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: block
@@ -606,6 +610,7 @@ jobs:
             rekor.sigstore.dev:443
             results-receiver.actions.githubusercontent.com:443
             *.actions.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
       # The environment is only as good as its rules, and an environment GitHub created on first use
       # has none. Fails closed: a deployment rule that admits anything but main (or nothing at
       # all), or no answer from the API, and nothing is published.
@@ -631,14 +636,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The pinned Node is taken from the runner's tool cache, never downloaded: the allow-list
-      # above has no host for a download. A runner image without it stops here, naming what it has.
+      # The pinned Node is normally the runner's own. When the image has moved on, setup-node
+      # downloads it, and this says so, so the pin moves before the next release.
       - name: The pinned Node.js is on the runner
         run: |
           set -euo pipefail
           if [ ! -d "$RUNNER_TOOL_CACHE/node/$NODE_VERSION" ]; then
-            echo "::error::Node.js $NODE_VERSION is not in this runner's tool cache (it has: $(ls "$RUNNER_TOOL_CACHE/node" 2> /dev/null | tr '\n' ' ')). Move NODE_VERSION in release.yml and ci.yml to one of these."
-            exit 1
+            echo "::warning::Node.js $NODE_VERSION is not in this runner's tool cache (it has: $(ls "$RUNNER_TOOL_CACHE/node" 2> /dev/null | tr '\n' ' ')): setup-node downloads it. Move NODE_VERSION in release.yml, ci.yml and supply-chain.yml to the runner's version." | tee -a "$GITHUB_STEP_SUMMARY"
           fi
       # registry-url as npm's trusted publishing guide has it. No cache, as everywhere here.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

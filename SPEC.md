@@ -378,11 +378,14 @@ up to the reply (only a country refusal, a property of the number on file, skips
 and the text goes out after it. The ledger then says which (`verification.code_sent`, or
 `verification.code_refused` with `reason`: `country`, `subject_limit`, `number_limit`, or
 `send_failed` when the SMS adapter failed; the send stays counted and the host hears nothing of it).
-`engine.textCodeStatus(callId)` tells the host's own code which it was: `none` before any send (and
-once the verification it was sent for is voided), `refused` when the call holds a code with no
-digest (nothing was texted), and `held` when it holds a code that went to the SMS adapter. It is
-for the host to stop rather than ask for a code that was never sent; the caller and the model are
-never told.
+`engine.textCodeStatus(callId)` tells the host's own code where the code the call holds stands:
+`none` before any send (and once the verification it was sent for is voided); `refused` when the
+send that made it was refused, or failed (`send_failed`: the SMS adapter refused it, or its hold ran
+out first), so it was not texted; and `held` when it went to the SMS adapter, or is still going
+until the send's ledger entry is written. A failed send's code still matches, should it arrive after
+all. It reads the code the call holds, not the last attempt: a refused send never replaces a code
+still live. It is for the host to stop rather than ask for a code that was never sent; the caller
+and the model are never told.
 Until that entry is written, `endCall` refuses (`precondition_failed`), sent or refused alike, for
 at most `TEXT_SEND_HOLD_SECONDS` (30) after the send, so a send's entry never follows
 `receipt.issued`; an adapter that answers after the hold, once the call has ended, writes nothing.

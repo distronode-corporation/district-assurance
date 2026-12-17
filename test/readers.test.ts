@@ -217,10 +217,67 @@ describe("engine.textCodeStatus", () => {
     assert.equal(await t.engine.textCodeStatus(callId), "none");
   });
 
+  it("is refused once the SMS adapter failed the send, though the code still matches should it arrive", async () => {
+    const t = codeSetup();
+    const callId = await matchedCall(t);
+    let body = "";
+    t.messages.sendText = async (input) => {
+      body = input.body;
+      throw new Error("sms down");
+    };
+    await t.engine.sendTextCode(callId);
+    assert.equal(await t.engine.textCodeStatus(callId), "held", "still going out until the send's entry is written");
+    await settle();
+    assert.equal(await t.engine.textCodeStatus(callId), "refused");
+    assert.deepEqual(await t.engine.checkTextCode(callId, /\d{6}/.exec(body)![0]), { matched: true, locked: false });
+  });
+
+  it("is refused when the send's hold ran out before the code went out, and nothing was texted", async () => {
+    const t = codeSetup();
+    const callId = await matchedCall(t);
+    await t.engine.sendTextCode(callId);
+    // Past the 30 second hold before the send claims it: it is recorded as failed and never sent.
+    t.clock.advance(31_000);
+    await settle();
+    assert.equal(t.messages.sent.length, 0);
+    assert.equal(await t.engine.textCodeStatus(callId), "refused");
+  });
+
+  it("marks only the failed send's own code: a newer send's code stays held, and a voided one stays none", async () => {
+    const t = codeSetup();
+    const callId = await matchedCall(t);
+    const real = t.messages.sendText.bind(t.messages);
+    let calls = 0;
+    t.messages.sendText = async (input) => {
+      calls++;
+      if (calls > 1) return real(input);
+      // While the first send is out, a second one replaces its code; then the first fails.
+      t.clock.advance(60_000);
+      await t.engine.sendTextCode(callId);
+      throw new Error("sms down");
+    };
+    await t.engine.sendTextCode(callId);
+    await settle();
+    await settle();
+    assert.equal(t.messages.sent.length, 1, "the second send went out");
+    assert.equal(await t.engine.textCodeStatus(callId), "held");
+
+    const v = codeSetup();
+    const voided = await matchedCall(v);
+    v.messages.sendText = async () => {
+      await v.engine.markUntrusted(voided, "document");
+      throw new Error("sms down");
+    };
+    await v.engine.sendTextCode(voided);
+    await settle();
+    assert.equal(await v.engine.textCodeStatus(voided), "none");
+  });
+
   it("reads a call with Badge off, or saved before the field was kept, as none", () => {
     assert.equal(textCodeStatus(undefined), "none");
     assert.equal(textCodeStatus({} as BadgeSlice), "none");
     assert.equal(textCodeStatus({ textCode: { digest: null, expiresAt: "2026-01-01T00:10:00.000Z", tries: 0 } } as unknown as BadgeSlice), "refused");
+    assert.equal(textCodeStatus({ textCode: { digest: "ab".repeat(32), expiresAt: "2026-01-01T00:10:00.000Z", tries: 0, unsent: true } } as unknown as BadgeSlice), "refused");
   });
 
   it("refuses an unknown call", async () => {

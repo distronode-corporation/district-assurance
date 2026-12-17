@@ -127,6 +127,24 @@
       "chunks": ["4111 um", "1111"],
       "interrupts": [false, true],
       "digits": [4, 8]
+    },
+    {
+      "name": "a run continues across chunks after a hesitation sound and a trailing double",
+      "chunks": ["1 2 3 4 5 6 um double", "4"],
+      "interrupts": [false, true],
+      "digits": [6, 8]
+    },
+    {
+      "name": "a run continues across chunks after a hesitation sound and a trailing triple",
+      "chunks": ["1 2 3 4 5 6 um triple", "4"],
+      "interrupts": [false, true],
+      "digits": [6, 9]
+    },
+    {
+      "name": "two hesitation sounds in a row end a run across chunks too",
+      "chunks": ["1 2 3 4 5 6 um um", "4 4"],
+      "interrupts": [false, false],
+      "digits": [6, 2]
     }
   ]
 }

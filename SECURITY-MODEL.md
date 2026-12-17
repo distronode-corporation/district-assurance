@@ -1131,8 +1131,8 @@ maintainer account that can approve one can release; the default branch's rules 
 owner's approval, required checks) are what hold that act. The
 publish job's egress is blocked (harden-runner) to the hosts the audit logs of the real publish
 runs recorded: GitHub's API and git, npm's registry, Sigstore's Fulcio and Rekor, and the Actions
-service; the other release jobs' egress is audited. Every release job builds with one pinned
-Node.js version, taken from the runner's tool cache and never downloaded. The benchmarks run the
+service, plus the host setup-node downloads Node.js from; the other release jobs' egress is
+audited. Every release job builds with one pinned Node.js version, normally the runner's own. The benchmarks run the
 previous release's code only from a tag that passes `gitsign verify-tag` as made by the release
 workflow on main.
 

@@ -54,14 +54,22 @@ export interface TextCodeState {
   expiresAt: string;
   /** Judged tries. A used code is set to the limit, so it is never judged again. */
   tries: number;
+  /**
+   * Set when the send that made this code failed (the SMS adapter refused it, or the send's hold
+   * ran out before it went): the code still matches, should it have arrived after all, but the
+   * host is told it was not sent (`textCodeStatus`). Absent on a code sent, or still going out.
+   */
+  unsent?: true;
 }
 
 /**
- * Where a call's texted code stands, for the host's own code (`engine.textCodeStatus`): `none`
- * before any send (and after the verification it was sent for was voided), `refused` when the
- * send was refused (a number outside `textCodeCountryCodes`, or a send limit), so nothing was
- * texted and no entry can match, and `held` when the call holds a code that went to the SMS
- * adapter. The caller hears the same either way; never tell them, or the model, which it is.
+ * Where the code a call holds stands, for the host's own code (`engine.textCodeStatus`): `none`
+ * before any send (and after the verification it was sent for was voided); `refused` when the
+ * send that made it was refused (a number outside `textCodeCountryCodes`, or a send limit), or
+ * failed (the SMS adapter refused it, or its hold ran out first), so it was not texted; and `held`
+ * when it went to the SMS adapter, or is still going (until the send's ledger entry is written).
+ * It is the code the call holds, not the last attempt: a refused send never replaces a code still
+ * live. The caller hears the same either way; never tell them, or the model, which it is.
  */
 export type TextCodeStatus = "none" | "refused" | "held";
 
@@ -70,7 +78,7 @@ export function textCodeStatus(slice: BadgeSlice | undefined): TextCodeStatus {
   // A call stored before the field was kept has none: no code.
   const held = slice?.textCode ?? null;
   if (held === null) return "none";
-  return held.digest === null ? "refused" : "held";
+  return held.digest === null || held.unsent === true ? "refused" : "held";
 }
 
 /** Whether the policy lets a code go to this number on file. No list means nowhere. */
@@ -159,12 +167,12 @@ export async function sendTextCode(rt: EngineRuntime, callId: string): Promise<{
     slice.textSends = [...holds, { sendId, until: new Date(now.getTime() + TEXT_SEND_HOLD_SECONDS * 1000).toISOString() }];
   });
   // After the reply, for a sent code and a refused one alike, so the SMS adapter's time never says which.
-  setImmediate(() => void finishSend(rt, callId, code, refusal, { to: subject.phoneOnFile, locale: before.locale, sendId }).catch(() => undefined));
+  setImmediate(() => void finishSend(rt, callId, code, refusal, { to: subject.phoneOnFile, locale: before.locale, sendId, digest }).catch(() => undefined));
   return { sent: true };
 }
 
 /** Texts the code, if the send was not refused, then writes what happened to the ledger. */
-async function finishSend(rt: EngineRuntime, callId: string, code: string | null, refusal: TextCodeRefusal | null, send: { to: string; locale: Locale; sendId: string }): Promise<void> {
+async function finishSend(rt: EngineRuntime, callId: string, code: string | null, refusal: TextCodeRefusal | null, send: { to: string; locale: Locale; sendId: string; digest: string | null }): Promise<void> {
   let outcome = refusal;
   if (code !== null) {
     // Claimed in a write on the call before the SMS adapter is asked: only under this send's own
@@ -193,6 +201,9 @@ async function finishSend(rt: EngineRuntime, callId: string, code: string | null
     const s = draft.slice<BadgeSlice>(BADGE);
     // Only this send's own hold: another send's stays until its own entry is written.
     s.textSends = s.textSends!.filter((held) => held.sendId !== send.sendId);
+    // A failed send's code is marked unsent while the call still holds it, never a newer send's.
+    const held = s.textCode ?? null;
+    if (outcome === "send_failed" && held !== null && held.digest === send.digest) held.unsent = true;
     // Past the hold the call may have ended: its receipt is the last entry, so nothing follows it.
     if (draft.record.state.phase === "ended") return;
     if (outcome === null) draft.emit("verification.code_sent", "code", {});
