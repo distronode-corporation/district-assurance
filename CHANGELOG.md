@@ -152,14 +152,17 @@ go through quietly now refuse with a clear error; each is listed below with what
 - **Only a receipt body verifies as a receipt.** `checkReceipt` and `verifyReceipt` now also
   require `v` to be `1` and `receiptId`, `callId` and `workspaceId` to be strings, so a document
   of another shape signed with the receipt key is never read as a receipt.
-  `scripts/verify-receipt.mjs` answers the same. Every receipt the engine has issued has this
-  shape and still verifies.
+  `scripts/verify-receipt.mjs` and the reference server's page answer the same. Every receipt the
+  engine has issued has this shape and still verifies.
 - **The release workflow is stricter about what it runs and reaches.** The benchmark comparison
   runs an earlier release's code only from a tag that passes `gitsign verify-tag` as made by the
-  release workflow on main. The publish job's network egress is blocked to the hosts the real
-  publish runs used (GitHub, npm's registry, Sigstore and the Actions service). Every release job,
-  and CI, builds with one exact Node.js version instead of the latest 24.x. Nothing changes for
-  anyone who uses the package.
+  release workflow on main. The publish job is set to block network egress except to the hosts the
+  audit logs of earlier publish runs recorded (GitHub, npm's registry, Sigstore and the Actions
+  service) and `release-assets.githubusercontent.com`, which a CI run's log shows `setup-node`
+  downloading Node.js from. Blocking has not run in a real publish yet: the next one is its first.
+  Every release job builds with one exact Node.js version, 24.22.3, instead of the latest 24.x, and
+  CI tests that version and 24.19.0, the oldest one supported. Nothing changes for anyone who uses
+  the package.
 
 ### Fixed
 

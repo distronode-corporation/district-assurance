@@ -588,10 +588,12 @@ jobs:
       # Reads the npm-publish environment's deployment rules back (the first step).
       actions: read
     steps:
-      # Block: only these hosts are reached. The list is what the audit logs of the real publish
-      # runs of 0.3.0 to 1.0.0 recorded, and nothing more: GitHub's API and git (the environment
-      # check, the checkout and the SBOM attestation's storage), npm's registry (install, the
-      # registry check and the publish), Sigstore's Fulcio and Rekor (the SBOM attestation and
+      # Block: only these hosts are reached. No real publish has run with it yet, and no pull request
+      # or dry run reaches this job, so the next publish is the list's first test: a missing host
+      # stops that run, and its log names the host. The list is what the audit logs of the real
+      # publish runs of 0.3.0 to 1.0.0 recorded, and one host more: GitHub's API and git (the
+      # environment check, the checkout and the SBOM attestation's storage), npm's registry (install,
+      # the registry check and the publish), Sigstore's Fulcio and Rekor (the SBOM attestation and
       # npm provenance), and the Actions service (the OIDC token, from a host whose name changes
       # between runs, and the artifact upload). The upload's blob storage host also changes
       # between runs (productionresultssa<N>.blob.core.windows.net); harden-runner allows GitHub's
@@ -1095,7 +1097,7 @@ jobs:
           install -m 0755 "$RUNNER_TEMP/gitsign" /usr/local/bin/gitsign
           gitsign --version
       # The nearest version tag below this one (a pre-release sorts before its release) that has a
-      # published GitHub release with its files: a tag pushed only for a dry run is no baseline.
+      # published GitHub release with at least one file: a tag pushed only for a dry run is no baseline.
       # Asked of GitHub's API, so the job needs no registry access. Its code runs here, so it must
       # also be a tag this workflow made and signed on main (as the guard checks), never one anyone
       # with write access pushed by hand. None: nothing is compared.

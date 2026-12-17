@@ -1132,9 +1132,11 @@ waits for it, so a failed image leaves the tag to be resumed (tested). `gitsign 
 release"). The release pull request's approval is the only person's act, so a compromised
 maintainer account that can approve one can release; the default branch's rules (the code
 owner's approval, required checks) are what hold that act. The
-publish job's egress is blocked (harden-runner) to the hosts the audit logs of the real publish
-runs recorded: GitHub's API and git, npm's registry, Sigstore's Fulcio and Rekor, and the Actions
-service, plus the host setup-node downloads Node.js from; the other release jobs' egress is
+publish job is set to block egress (harden-runner) except to the hosts the audit logs of the real
+publish runs recorded (GitHub's API and git, npm's registry, Sigstore's Fulcio and Rekor, and the
+Actions service) and the host setup-node downloads Node.js from, which a CI run's audit log shows,
+not a publish run's. No real publish has run with the block yet, so the list is untested until the
+next one; a host missing from it stops that publish. The other release jobs' egress is
 audited. Every release job builds with one pinned Node.js version, normally the runner's own. The benchmarks run the
 previous release's code only from a tag that passes `gitsign verify-tag` as made by the release
 workflow on main.
@@ -1358,7 +1360,7 @@ What is published, and how.
 
 | Id | STRIDE | Threat | Control | Status | Proof |
 |---|---|---|---|---|---|
-| release-1 | T | A published package differs from the reviewed source, or cannot be traced to it. | A release workflow (`release.yml`) with a reproducible pack, an exports smoke test, npm provenance and a signed SBOM attestation, which publishes every version from 0.1.0 on. Every published version (0.1.0 to 0.4.2) has been checked against this repository with `gh attestation verify` and its npm provenance (README.md, "Verify a release"). The publish job's egress is blocked to the hosts real publish runs used (plus the host setup-node downloads Node.js from), every release job builds with one pinned Node.js version, and the benchmarks run an earlier release's code only from a tag that passes `gitsign verify-tag` as made by the release workflow on main. | covered | `pack.test.ts`: "requires every export target in the tarball"; `release-steps.test.ts`: "blocks egress in the publish job to the hosts its real runs reached, and nothing wider"; `release-steps.test.ts`: "builds every job with one exact Node.js version, the one ci.yml tests"; `release-steps.test.ts`: "never takes a released tag that is not signed by this workflow on main, and moves on to one that is" |
+| release-1 | T | A published package differs from the reviewed source, or cannot be traced to it. | A release workflow (`release.yml`) with a reproducible pack, an exports smoke test, npm provenance and a signed SBOM attestation, which publishes every version from 0.1.0 on. Every published version (0.1.0 to 0.4.2) has been checked against this repository with `gh attestation verify` and its npm provenance (README.md, "Verify a release"). The publish job is set to block egress except to the hosts real publish runs used and the one setup-node downloads Node.js from (known from a CI run); no real publish has run with the block yet. Every release job builds with one pinned Node.js version, and the benchmarks run an earlier release's code only from a tag that passes `gitsign verify-tag` as made by the release workflow on main. | covered | `pack.test.ts`: "requires every export target in the tarball"; `release-steps.test.ts`: "blocks egress in the publish job except to the hosts its audited runs reached and the Node.js download's"; `release-steps.test.ts`: "builds every job with one exact Node.js version, the one ci.yml tests"; `release-steps.test.ts`: "never takes a released tag that is not signed by this workflow on main, and moves on to one that is" |
 | release-2 | E | A host imports a runtime function of a module that was meant to stay internal. | The root entry point keeps the modules' runtime functions out. | covered | `entry-points.test.ts`: "keeps the runtime functions of the modules out of the root" |
 
 ### SessionStore

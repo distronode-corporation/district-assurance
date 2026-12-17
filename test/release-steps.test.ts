@@ -214,7 +214,7 @@ describe("the previous release the benchmarks compare with", { skip: unix }, () 
 describe("the publish job's egress and the pinned Node.js", () => {
   const publish = job("publish");
 
-  it("blocks egress in the publish job to the hosts its real runs reached, and nothing wider", () => {
+  it("blocks egress in the publish job except to the hosts its audited runs reached and the Node.js download's", () => {
     const harden = publish.slice(publish.indexOf("uses: step-security/harden-runner"), publish.indexOf("\n      - ", publish.indexOf("uses: step-security/harden-runner")));
     assert.match(harden, /egress-policy: block\n/);
     const listed = harden.slice(harden.indexOf("allowed-endpoints: >")).split("\n").slice(1).map((l) => l.trim());
