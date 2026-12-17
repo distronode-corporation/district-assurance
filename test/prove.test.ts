@@ -116,6 +116,11 @@ describe("audit ledger", () => {
         (e: unknown) => e instanceof EngineError && e.code === "invalid_input",
       );
     }
+    // A number past the safe range was rounded before the check: 4000000000000000006 arrives as
+    // 4000000000000000000, which fails Luhn, so any such integer of up to 19 digits is refused.
+    for (const value of [Number("4000000000000000006"), -9007199254740992, 9.99e18]) assert.equal(detailCarriesCardNumber({ value }), true, String(value));
+    assert.equal(detailCarriesCardNumber({ value: 9007199254740991 }), false, "the largest safe integer is read as its digits");
+    for (const value of [1e19, 1e21, -1e21]) assert.equal(detailCarriesCardNumber({ value }), false, `${value} has too many digits to be a card number`);
     // Numbers and keys that hold no card number still pass: amounts, counts, a short number as a key.
     assert.equal(detailCarriesCardNumber({ amountMinor: 15000, tries: 3, ratio: 0.5, 12: "x", "4242424242424241": 1 }), false);
     // A SHA-256 hex digest as a key is a fingerprint, as it is as a value.

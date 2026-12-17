@@ -44,7 +44,8 @@ arrives.
 
 ## ADR-4. Node 24.19 or later
 
-**Decided.** `engines: >=24.19`; CI runs 24.19 and the latest 24 on Linux, macOS and Windows.
+**Decided.** `engines: >=24.19`; CI runs 24.19 and the exact Node 24 version the release workflow
+builds with (`NODE_VERSION`, moved forward by hand) on Linux, macOS and Windows.
 **Why.** Node 24 is the current LTS line and runs the TypeScript sources directly (type
 stripping). `crypto.argon2`, which PIN records use (ADR-29), arrived in 24.7.0 as a release
 candidate (stability 1.2) and is stable from 24.19.0, so 24.19 is the first release whose API

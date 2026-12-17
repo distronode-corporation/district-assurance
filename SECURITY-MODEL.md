@@ -841,7 +841,9 @@ the provider.
 **Controls:** Pay is by a hosted payment page; the engine sees a link id and a status, never a card
 number. Card numbers in transcripts are detected (SPEC.md section 24: the Luhn check over digits
 in any script and over spoken numbers, read digit by digit, as numbers such as "forty two",
-"quarante-deux" or "cuarenta y dos", or with "double" and "triple") and replaced, and the host is
+"quarante-deux" or "cuarenta y dos", or with "double" and "triple", and across one hesitation
+sound between groups such as "um", "euh" or "eh", though not across words such as "and") and
+replaced, and the host is
 told to interrupt (tested over a shared JSON corpus). English and French number words are read on
 every call, since callers switch between them; Spanish ones on a Spanish call, and on text
 redacted with no call, since some Spanish numbers are English words ("once", "dos") (tested).
@@ -856,7 +858,8 @@ clear: every match in a run (13 to 19 digits that pass the Luhn check, starting 
 numeral or spoken number) is inside what is removed, a false match before the card included, and
 SINs and health card numbers are found the same way (tested). Intake refuses a value carrying a
 card number, in a text field or a number field, and the ledger refuses detail carrying one, in a
-string, a number or an object key (tested). Keypad card capture is not built: it is planned only through a PCI-certified carrier
+string, a number (and an integer of card-number length too large to be held exactly) or an object
+key (tested). Keypad card capture is not built: it is planned only through a PCI-certified carrier
 service on a call path where tones never reach this engine (PAY-6), after an assessor's scoping.
 Nothing here is a PCI DSS attestation; a host's scope depends on its whole call path.
 

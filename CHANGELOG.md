@@ -145,7 +145,8 @@ go through quietly now refuse with a clear error; each is listed below with what
   `duressNotifier`, instead of answering 0. Keep the notifier wired while any subject may still be
   flagged.
 - **Ledger detail is checked for card numbers in numbers and keys too.** Detail that holds a
-  card number as a number, or as an object key, is now refused as one in a string already was.
+  card number as a number, or as an object key, is now refused as one in a string already was,
+  and so is an integer of card-number length too large for JavaScript to hold exactly.
   A host that writes long numeric ids into ledger detail should write them as text that is not a
   card number, or leave them out.
 - **Only a receipt body verifies as a receipt.** `checkReceipt` and `verifyReceipt` now also

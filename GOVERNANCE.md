@@ -32,8 +32,8 @@ What the repository enforces today:
   approving review from a code owner, given after the most recent push (a new push dismisses an
   earlier approval); every review thread resolved; and the required checks passing on a branch
   that is up to date with `main`. The required checks are the six `test` legs (Ubuntu, macOS and
-  Windows, each on Node.js 24 and 24.19), CodeQL's `analyze (javascript-typescript)` and
-  `review-threads`. Changes merge through a merge queue, as squash or rebase merges only. The
+  Windows, each on Node.js 24.19 and the release workflow's pinned Node 24), CodeQL's
+  `analyze (javascript-typescript)` and `review-threads`. Changes merge through a merge queue, as squash or rebase merges only. The
   ruleset refuses force pushes and deletion of `main`. The `approvers` team, whose only member
   is the maintainer, can bypass it, and GitHub records each bypass in the ruleset's history.
 - **Review threads must be resolved.** The `review-threads` check is red while any thread on a

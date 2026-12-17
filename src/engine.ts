@@ -980,16 +980,17 @@ export class Engine {
     return textCode.sendTextCode(this.#rt, callId);
   }
 
-  /** Judges a texted code and records a `text_code` factor. 5 tries per code, 10 minutes, used once. */
   /**
-   * Whether the call holds a texted code, one whose send was refused, or none (`TextCodeStatus`).
-   * `sendTextCode` answers `{ sent: true }` either way; this is for the host's own code only, so it
-   * can stop rather than ask for a code that was never sent. Never tell the caller or the model.
+   * Whether the call holds a texted code, one whose send was refused or failed, or none
+   * (`TextCodeStatus`). `sendTextCode` answers `{ sent: true }` either way; this is for the host's
+   * own code only, so it can stop rather than ask for a code that was never sent. Never tell the
+   * caller or the model.
    */
   async textCodeStatus(callId: string): Promise<textCode.TextCodeStatus> {
     return textCode.textCodeStatus((await this.#read(callId)).modules[badge.BADGE] as unknown as badge.BadgeSlice | undefined);
   }
 
+  /** Judges a texted code and records a `text_code` factor. 5 tries per code, 10 minutes, used once. */
   checkTextCode(callId: string, code: string): Promise<badge.KeypadResult> {
     return textCode.checkTextCode(this.#rt, callId, code);
   }
