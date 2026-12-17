@@ -7,6 +7,7 @@
 # district-assurance
 
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/16957/badge)](https://www.bestpractices.dev/projects/16957)
+[![OpenSSF Baseline](https://www.bestpractices.dev/projects/16957/baseline)](https://www.bestpractices.dev/projects/16957)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/distronode-corporation/district-assurance/badge)](https://scorecard.dev/viewer/?uri=github.com/distronode-corporation/district-assurance)
 [![Latest release](https://img.shields.io/github/v/release/distronode-corporation/district-assurance?label=release)](https://github.com/distronode-corporation/district-assurance/releases/latest)
 [![npm](https://img.shields.io/npm/v/district-assurance)](https://www.npmjs.com/package/district-assurance)
