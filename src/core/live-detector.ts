@@ -39,14 +39,14 @@ export interface LiveDetection {
   digits: number;
 }
 
-// After the last run, these may still continue it: separators, then at most one hesitation sound a
-// caller says inside a number ("um", "euh", FILLER_WORDS), then at most one word that only makes
-// sense before more digits ("and", "et" or "y" inside a number, "double", "triple") or another
-// sound. Kept for every language: holding one more word than the call's language needs reads
-// nothing new, and digitRuns still decides whether what follows continues the run.
+// After the last run, these may still continue it: separators, then at most one word that only
+// makes sense before more digits ("and", "et" or "y" inside a number, "double", "triple"), or one
+// hesitation sound a caller says inside a number ("um", "euh", FILLER_WORDS), alone or followed
+// by one such word. Two sounds in a row end the run, as in digitRuns. Kept for every language:
+// holding one more word than the call's language needs reads nothing new.
+const CONTINUING = "and|et|y|double|triple";
 const FILLERS = Object.values(FILLER_WORDS).flat().join("|");
-const CONTINUING = `and|et|y|double|triple|${FILLERS}`;
-const PENDING = new RegExp(`^${SEPARATOR_CLASS}*(?:(?:${FILLERS})${SEPARATOR_CLASS}+)?(?:(?:${CONTINUING})${SEPARATOR_CLASS}*)?$`, "iu");
+const PENDING = new RegExp(`^${SEPARATOR_CLASS}*(?:(?:${FILLERS})(?:${SEPARATOR_CLASS}+(?:${CONTINUING}))?|(?:${CONTINUING}))?${SEPARATOR_CLASS}*$`, "iu");
 const PENDING_WORD = new RegExp(`(?<!\\p{L})(?:double|triple)${SEPARATOR_CLASS}*$`, "iu");
 // Separators at the end of what is kept: dropped, since the next chunk is joined with a space,
 // so empty or separator-only chunks never grow the kept text.

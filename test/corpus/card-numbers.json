@@ -144,7 +144,7 @@
       "name": "two hesitation sounds in a row end a run across chunks too",
       "chunks": ["1 2 3 4 5 6 um um", "4 4"],
       "interrupts": [false, false],
-      "digits": [6, 2]
+      "digits": [0, 2]
     }
   ]
 }
