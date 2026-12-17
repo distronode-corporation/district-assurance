@@ -129,6 +129,19 @@ describe("digitRuns", () => {
     assert.equal(redact("4111 um 1111 uh 1111 and 1111"), "4111 um 1111 uh 1111 and 1111");
   });
 
+  it("reads combining marks after a hesitation sound or a connector as separators, as after a number word", () => {
+    const read = (text: string, languages?: readonly ("en" | "fr" | "es")[]) => digitRuns(text, languages).map((r) => r.map((p) => p.digits).join(""));
+    assert.equal(redact("4111 um\u0301 1111 1111 1111"), M);
+    assert.equal(redact("4111 1111 euh\u0308\u0301 1111 1111"), M);
+    assert.deepEqual(read("4242 eh\u0301 4242", ["en", "fr"]), ["4242", "4242"], "eh is a Spanish sound only");
+    assert.deepEqual(read("4242 u\u0301m 4242"), ["4242", "4242"], "an accent inside a word makes it another word");
+    assert.deepEqual(read("4242 um\u0301 um\u0301 4242"), ["4242", "4242"], "two sounds still end a run");
+    // The word inside a number, in each language.
+    assert.deepEqual(read("four hundred and\u0301 two"), ["402"]);
+    assert.deepEqual(read("vingt et\u0301 un"), ["21"]);
+    assert.deepEqual(read("cuarenta y\u0301 uno"), ["41"]);
+  });
+
   it("joins only the right words to tens, teens and scales", () => {
     const read = (text: string) => digitRuns(text).map((r) => r.map((p) => p.digits));
     assert.deepEqual(read("vingt et deux"), [["20"], ["2"]]);
@@ -144,6 +157,31 @@ describe("digitRuns", () => {
 });
 
 describe("LiveCardNumberDetector", () => {
+  it("reads long runs of separators and marks in linear time, whatever follows them", () => {
+    const inputs: Record<string, (n: number) => string> = {
+      "separators before a word": (n) => `4242${" ".repeat(n)}x`,
+      "separators before a hesitation sound": (n) => `4242${" ".repeat(n)}um`,
+      "separators between digits": (n) => `4242${" ".repeat(n)}4242`,
+      "separators after a hesitation sound": (n) => `4242 um${" ".repeat(n)}x`,
+      "separators after a trailing double": (n) => `double${" ".repeat(n)}x`,
+      "marks inside a word": (n) => `4242 a${"\u0301".repeat(n)}b`,
+    };
+    for (const [name, input] of Object.entries(inputs)) {
+      const time = (n: number) => {
+        const text = input(n);
+        const started = performance.now();
+        new LiveCardNumberDetector().push(text);
+        return performance.now() - started;
+      };
+      // The fastest of three runs each, so one pause of the process does not decide the ratio.
+      const fastest = (n: number) => Math.min(time(n), time(n), time(n));
+      const small = Math.max(fastest(4_000), 1);
+      const large = fastest(64_000);
+      // Sixteen times the input: 256 times the work if quadratic, 16 times if linear.
+      assert.ok(large / small < 100, `${name}: 64,000 took ${Math.round(large)} ms, 4,000 took ${Math.round(small)} ms`);
+    }
+  });
+
   it("interrupts at 8 digits by default and refuses another threshold out of range", () => {
     assert.equal(LIVE_DETECTOR_MIN_DIGITS, 8);
     const detector = new LiveCardNumberDetector();

@@ -145,6 +145,12 @@
       "chunks": ["1 2 3 4 5 6 um um", "4 4"],
       "interrupts": [false, false],
       "digits": [0, 2]
+    },
+    {
+      "name": "combining marks after a hesitation sound are separators",
+      "chunks": ["4111 um\u0301 11", "um\u0301", "11"],
+      "interrupts": [false, false, true],
+      "digits": [6, 6, 8]
     }
   ]
 }

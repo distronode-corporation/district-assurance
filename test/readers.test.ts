@@ -6,7 +6,9 @@
 // charges, amount quote and channel choice) and `engine.textCodeStatus` (whether a texted code was
 // held or refused), so a host never reads the call record's private shape.
 import { strict as assert } from "node:assert";
-import { describe, it } from "node:test";
+import crypto from "node:crypto";
+import { syncBuiltinESMExports } from "node:module";
+import { describe, it, mock } from "node:test";
 
 import type { FlowConfig } from "../src/core/config.ts";
 import { SAVED_CARD_SCOPE, callPayments, type PaylinkSlice } from "../src/pay/paylink.ts";
@@ -164,6 +166,42 @@ describe("engine.payments", () => {
     assert.deepEqual([seen.charges, seen.quote, seen.channel], [[], null, null]);
   });
 
+  it("reads a request saved before payment modes as a platform payment with no engine deadline", () => {
+    const old = {
+      payments: [
+        {
+          paymentId: "pay_1",
+          callId: "c1",
+          amountMinor: 100,
+          currency: "cad",
+          description: "Deposit",
+          amountSource: "price_list",
+          linkId: "cs_1",
+          status: "paid",
+          requestedAt: "2026-01-01T00:00:00.000Z",
+          settledAt: "2026-01-01T00:05:00.000Z",
+          textedAt: "2026-01-01T00:00:01.000Z",
+        },
+      ],
+    } as unknown as PaylinkSlice;
+    assert.deepEqual(callPayments(old).links, [
+      {
+        paymentId: "pay_1",
+        status: "paid",
+        amountMinor: 100,
+        currency: "cad",
+        mode: "platform",
+        connectedAccountId: null,
+        linkId: "cs_1",
+        channel: "text",
+        requestedAt: "2026-01-01T00:00:00.000Z",
+        sentAt: "2026-01-01T00:00:01.000Z",
+        expiresAt: null,
+        settledAt: "2026-01-01T00:05:00.000Z",
+      },
+    ]);
+  });
+
   it("refuses an unknown call", async () => {
     const t = setup();
     await assert.rejects(t.engine.payments("no_such_call"), rejects("unknown_call"));
@@ -273,11 +311,104 @@ describe("engine.textCodeStatus", () => {
     assert.equal(await v.engine.textCodeStatus(voided), "none");
   });
 
+  it("never marks a newer send's code when both sends drew the same six digits", async () => {
+    const t = codeSetup();
+    const callId = await matchedCall(t);
+    const real = t.messages.sendText.bind(t.messages);
+    let calls = 0;
+    t.messages.sendText = async (input) => {
+      calls++;
+      if (calls > 1) return real(input);
+      t.clock.advance(60_000);
+      await t.engine.sendTextCode(callId);
+      // The second send is recorded first, then the first one fails.
+      await settle();
+      throw new Error("sms down");
+    };
+    const drawn = mock.method(crypto, "randomInt", () => 123456);
+    syncBuiltinESMExports();
+    try {
+      await t.engine.sendTextCode(callId);
+      for (let i = 0; i < 4; i++) await settle();
+    } finally {
+      drawn.mock.restore();
+      syncBuiltinESMExports();
+    }
+    assert.equal(drawn.mock.callCount(), 2);
+    assert.equal(calls, 2);
+    assert.match(t.messages.sent[0]!.body, /123456/);
+    assert.deepEqual((await t.ledger.list()).at(-1)!.detail, { reason: "send_failed" }, "the first send's failure is recorded");
+    assert.equal(await t.engine.textCodeStatus(callId), "held");
+  });
+
+  it("is refused when the claim on the call cannot be written, or the SMS adapter throws before it answers", async () => {
+    const t = codeSetup();
+    const callId = await matchedCall(t);
+    await t.engine.sendTextCode(callId);
+    // The send's first write after the reply, its claim, fails once; nothing is texted.
+    const write = t.sessions.compareAndSet.bind(t.sessions);
+    let failures = 0;
+    t.sessions.compareAndSet = async (...args) => {
+      if (failures++ === 0) throw new Error("store down");
+      return write(...args);
+    };
+    await settle();
+    assert.ok(failures > 1, "the claim failed, then the outcome was written");
+    assert.equal(t.messages.sent.length, 0);
+    assert.equal(await t.engine.textCodeStatus(callId), "refused");
+    assert.deepEqual((await t.ledger.list()).at(-1)!.detail, { reason: "send_failed" });
+
+    const s = codeSetup();
+    const thrown = await matchedCall(s);
+    s.messages.sendText = () => {
+      throw new Error("not configured");
+    };
+    await s.engine.sendTextCode(thrown);
+    await settle();
+    assert.equal(await s.engine.textCodeStatus(thrown), "refused");
+    assert.deepEqual((await s.ledger.list()).at(-1)!.detail, { reason: "send_failed" });
+  });
+
+  it("is refused past the hold when no write of the send ever landed, also after a later refused send", async () => {
+    const t = codeSetup();
+    const callId = await matchedCall(t);
+    await t.engine.sendTextCode(callId);
+    const write = t.sessions.compareAndSet.bind(t.sessions);
+    t.sessions.compareAndSet = async () => {
+      throw new Error("store down");
+    };
+    await settle();
+    t.sessions.compareAndSet = write;
+    assert.equal(t.messages.sent.length, 0);
+    assert.equal(await t.engine.textCodeStatus(callId), "held", "within its hold the send may still go out");
+    t.clock.advance(30_000);
+    assert.equal(await t.engine.textCodeStatus(callId), "refused", "past it, a send never claimed was never texted");
+    // A second send within a minute is refused by the limit: it keeps the live code, which was still never sent.
+    assert.deepEqual(await t.engine.sendTextCode(callId), { sent: true });
+    await settle();
+    assert.equal(await t.engine.textCodeStatus(callId), "refused");
+  });
+
+  it("marks by the send, not by the code: a newer send that drew the same six digits stays held", () => {
+    const digest = "ab".repeat(32);
+    const at = "2026-01-01T00:00:00.000Z";
+    const code = { digest, expiresAt: "2026-01-01T00:10:00.000Z", tries: 0 };
+    const slice = (textCode: unknown, textSends: unknown) => ({ textCode, textSends }) as unknown as BadgeSlice;
+    const lapsed = [{ sendId: "code_1", until: at }];
+    const now = new Date("2026-01-01T00:01:00.000Z");
+    assert.equal(textCodeStatus(slice({ ...code, sendId: "code_1" }, lapsed), now), "refused");
+    assert.equal(textCodeStatus(slice({ ...code, sendId: "code_2" }, lapsed), now), "held", "another send's hold");
+    assert.equal(textCodeStatus(slice({ ...code, sendId: "code_1" }, [{ ...lapsed[0], sending: true }]), now), "held", "it went to the SMS adapter");
+    assert.equal(textCodeStatus(slice(code, lapsed), now), "held", "a code saved before its send was kept is no send's");
+    assert.equal(textCodeStatus(slice(code, undefined), now), "held", "nor is one on a call saved before sends were kept");
+  });
+
   it("reads a call with Badge off, or saved before the field was kept, as none", () => {
-    assert.equal(textCodeStatus(undefined), "none");
-    assert.equal(textCodeStatus({} as BadgeSlice), "none");
-    assert.equal(textCodeStatus({ textCode: { digest: null, expiresAt: "2026-01-01T00:10:00.000Z", tries: 0 } } as unknown as BadgeSlice), "refused");
-    assert.equal(textCodeStatus({ textCode: { digest: "ab".repeat(32), expiresAt: "2026-01-01T00:10:00.000Z", tries: 0, unsent: true } } as unknown as BadgeSlice), "refused");
+    const now = new Date("2026-01-01T00:00:00.000Z");
+    assert.equal(textCodeStatus(undefined, now), "none");
+    assert.equal(textCodeStatus({} as BadgeSlice, now), "none");
+    assert.equal(textCodeStatus({ textCode: { digest: null, expiresAt: "2026-01-01T00:10:00.000Z", tries: 0 } } as unknown as BadgeSlice, now), "refused");
+    assert.equal(textCodeStatus({ textCode: { digest: "ab".repeat(32), expiresAt: "2026-01-01T00:10:00.000Z", tries: 0, unsent: true } } as unknown as BadgeSlice, now), "refused");
   });
 
   it("refuses an unknown call", async () => {

@@ -781,7 +781,7 @@ export interface PaymentLinkView {
   requestedAt: string;
   /** When the link was sent; null while it is still being created or sent. */
   sentAt: string | null;
-  /** The engine's deadline for the link; null until it is sent. */
+  /** The engine's deadline for the link; null until it is sent, and for a request saved before links had one. */
   expiresAt: string | null;
   settledAt: string | null;
 }
@@ -825,13 +825,15 @@ export function callPayments(slice: PaylinkSlice | undefined): CallPayments {
       status: p.status,
       amountMinor: p.amountMinor,
       currency: p.currency,
-      mode: p.mode,
-      connectedAccountId: p.connectedAccountId,
+      // A request saved before modes existed was taken on the host's own account: platform. It had
+      // no engine deadline either, so `expiresAt` is null for it, as for a link not sent yet.
+      mode: p.mode ?? "platform",
+      connectedAccountId: p.connectedAccountId ?? null,
       linkId: p.linkId,
       channel: p.channel ?? "text",
       requestedAt: p.requestedAt,
       sentAt: p.textedAt,
-      expiresAt: p.expiresAt,
+      expiresAt: p.expiresAt ?? null,
       settledAt: p.settledAt,
     })),
     charges: (slice.charges ?? []).map((c) => ({

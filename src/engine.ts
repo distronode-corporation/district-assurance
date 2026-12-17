@@ -987,7 +987,7 @@ export class Engine {
    * caller or the model.
    */
   async textCodeStatus(callId: string): Promise<textCode.TextCodeStatus> {
-    return textCode.textCodeStatus((await this.#read(callId)).modules[badge.BADGE] as unknown as badge.BadgeSlice | undefined);
+    return textCode.textCodeStatus((await this.#read(callId)).modules[badge.BADGE] as unknown as badge.BadgeSlice | undefined, this.#clock.now());
   }
 
   /** Judges a texted code and records a `text_code` factor. 5 tries per code, 10 minutes, used once. */

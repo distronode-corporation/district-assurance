@@ -14,6 +14,7 @@ const REASONS = {
   valid: "valid",
   valid_retired_key: "valid, signed with a retired key",
   retired_key_after: "signed by a retired key at or after its retirement",
+  not_a_receipt: "the body is not a receipt",
   wrong_alg: "not ES256",
   unknown_kid: "signed by a key that is not in the key set",
   bad_key: "the key in the key set does not load",

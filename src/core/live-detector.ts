@@ -43,14 +43,16 @@ export interface LiveDetection {
 // makes sense before more digits ("and", "et" or "y" inside a number, "double", "triple"), or one
 // hesitation sound a caller says inside a number ("um", "euh", FILLER_WORDS), alone or followed
 // by one such word. Two sounds in a row end the run, as in digitRuns. Kept for every language:
-// holding one more word than the call's language needs reads nothing new.
+// holding one more word than the call's language needs reads nothing new. The separators after a
+// word are read only once there is a word, so no two runs of them meet and a long one is read once.
 const CONTINUING = "and|et|y|double|triple";
 const FILLERS = Object.values(FILLER_WORDS).flat().join("|");
-const PENDING = new RegExp(`^${SEPARATOR_CLASS}*(?:(?:${FILLERS})(?:${SEPARATOR_CLASS}+(?:${CONTINUING}))?|(?:${CONTINUING}))?${SEPARATOR_CLASS}*$`, "iu");
+const PENDING = new RegExp(`^${SEPARATOR_CLASS}*(?:(?:${FILLERS})(?:${SEPARATOR_CLASS}+(?:${CONTINUING}))?${SEPARATOR_CLASS}*|(?:${CONTINUING})${SEPARATOR_CLASS}*)?$`, "iu");
 const PENDING_WORD = new RegExp(`(?<!\\p{L})(?:double|triple)${SEPARATOR_CLASS}*$`, "iu");
 // Separators at the end of what is kept: dropped, since the next chunk is joined with a space,
-// so empty or separator-only chunks never grow the kept text.
-const TRAILING = new RegExp(`${SEPARATOR_CLASS}+$`, "u");
+// so empty or separator-only chunks never grow the kept text. Matched only from the first separator
+// of a run, so a long run is read once, not once from each of its characters.
+const TRAILING = new RegExp(`(?<!${SEPARATOR_CLASS})${SEPARATOR_CLASS}+$`, "u");
 
 // How a part of a run is read depends on its own words and on at most three words after it
 // (redaction.ts looks that far for "and", "et" and "quatre-vingt-dix-sept"); one more for margin.

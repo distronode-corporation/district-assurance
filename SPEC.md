@@ -380,9 +380,9 @@ and the text goes out after it. The ledger then says which (`verification.code_s
 `send_failed` when the SMS adapter failed; the send stays counted and the host hears nothing of it).
 `engine.textCodeStatus(callId)` tells the host's own code where the code the call holds stands:
 `none` before any send (and once the verification it was sent for is voided); `refused` when the
-send that made it was refused, or failed (`send_failed`: the SMS adapter refused it, or its hold ran
-out first), so it was not texted; and `held` when it went to the SMS adapter, or is still going
-until the send's ledger entry is written. A failed send's code still matches, should it arrive after
+send that made it was refused, or failed (`send_failed`: the SMS adapter refused it, the send could
+not be claimed on the call, or its hold ran out first, recorded or not), so it was not texted; and
+`held` when it went to the SMS adapter, or is still going until the send's ledger entry is written. A failed send's code still matches, should it arrive after
 all. It reads the code the call holds, not the last attempt: a refused send never replaces a code
 still live. It is for the host to stop rather than ask for a code that was never sent; the caller
 and the model are never told.
@@ -1753,8 +1753,8 @@ empty part.
 algorithm, a malformed signature or an unknown key. It also returns false for a body that is not
 a receipt body (`v` other than `1`, or a `receiptId`, `callId` or `workspaceId` that is not a
 string), even one whose signature is good: a document of another shape signed with the receipt
-key is never read as a receipt. The stand-alone verifier (`scripts/verify-receipt.mjs`) answers
-the same.
+key is never read as a receipt. The stand-alone verifier (`scripts/verify-receipt.mjs`) and the
+reference server's page answer the same.
 
 The `ReceiptSigner` contract: `sign(payload)` returns an ES256 (ECDSA P-256 with SHA-256)
 signature over exactly the payload bytes, in IEEE P1363 form: `r || s`, each a 32-byte big-endian
@@ -2186,7 +2186,8 @@ open to resume.
 **Reading a call's payments.** `engine.payments(callId)` answers a copy of the call's payments,
 read only: `links` (each request's `paymentId`, `status`, `amountMinor`, `currency`, `mode`,
 `connectedAccountId`, `linkId`, `channel` (`text` for a request saved before channels),
-`requestedAt`, `sentAt`, `expiresAt` and `settledAt`), `charges` (each saved-card charge's
+`requestedAt`, `sentAt`, `expiresAt` and `settledAt`; a request saved before payment modes reads as
+`platform` with no account and no `expiresAt`), `charges` (each saved-card charge's
 `paymentId`, `status`, `amountMinor`, `currency`, `mode`, `connectedAccountId`, `providerRef`,
 `requestedAt` and `settledAt`), `quote` (the amount read back and not yet used by a link: its
 read-back `digest`, `amountMinor`, `currency` and `confirmed`, or null) and `channel` (the channel
@@ -3293,7 +3294,8 @@ given its `locale`), so on an English call "once" and "y" are words. A call star
 hesitation sound between two parts of a run, with only separators on each side, does not end it
 (`um`, `uh`, `er`, `hmm` and the like in English, `euh`, `heu`, `hum`, `bah`, `ben` in French, `eh`,
 `em`, `ehm` in Spanish, read in the same languages as the number words), so `4111 um 1111` is one
-run; two in a row end it. Digits are not joined across words: any other word or punctuation ends a
+run; two in a row end it. Combining marks after a number word, a connector or a hesitation sound are
+separators too, so `um` and U+0301 is still `um`. Digits are not joined across words: any other word or punctuation ends a
 run, `and`, `et` and `y` outside a number included, so `4111 1111 and 4111 1111` is two runs. Joining this widely can join things
 that are not one number (a date beside an amount); over-redaction is the safe side, since the risk
 is a number reaching storage. Spoken numbers are read as people say them:
@@ -3327,8 +3329,9 @@ it overlaps into one finding. Every match is then inside a finding, and findings
 more (8 by default; an integer from 4 to 19, otherwise `invalid_input`), and `digits` counts the
 digits of the run still open at the end. There is no Luhn check, since a partial number cannot pass
 one, so a phone number read aloud interrupts too. A chunk that does not extend the run does not
-interrupt again. A run continues across chunks, also after a trailing `and`, `et`, `double`,
-`triple` or hesitation sound. The detector keeps only the open run's text, without trailing separators, so empty or
+interrupt again. A run continues across chunks, also after a trailing `and`, `et`, `y`, `double` or
+`triple`, or after one trailing hesitation sound, alone or followed by one of those words; two
+sounds in a row end it, as above. The detector keeps only the open run's text, without trailing separators, so empty or
 separator-only chunks never grow what it keeps; it never returns it, and forgets it on `reset()`.
 The host owns one detector per call and speaks its fixed line on `interrupt`.
 

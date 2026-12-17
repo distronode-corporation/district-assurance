@@ -20,7 +20,7 @@ export function hashEntry(entry: Omit<AuditEntry, "hash">): string {
 
 const HEX_DIGEST = /^[0-9a-f]{64}$/;
 
-/** 10^19: every card number (at most 19 digits) is below it. */
+/** 10^19: every card number (at most 19 digits) is below it, and the largest of them round to it. */
 const CARD_NUMBER_BOUND = 1e19;
 
 /** Whether one string carries a card number. SHA-256 hex digests are skipped (detailCarriesCardNumber). */
@@ -31,14 +31,14 @@ function textCarriesCardNumber(text: string): boolean {
 /**
  * Whether a detail value carries a card number anywhere: in a string, in an object's key, or in a
  * number, read as its decimal text (4242424242424242 is caught just like the string
- * "4242424242424242"). An integer past `Number.MAX_SAFE_INTEGER` with at most 19 digits counts as
- * one too: it was rounded before it got here, so its digits no longer say whether it was a card
- * number. A larger one has too many digits to be one. SHA-256 hex digests are skipped: they are
- * fingerprints the engine wrote, and their digit runs would match by chance.
+ * "4242424242424242"). An integer past `Number.MAX_SAFE_INTEGER` and up to 10^19 counts as one too:
+ * it was rounded before it got here (9999999999999999998 arrives as 10^19), so its digits no longer
+ * say whether it was a card number. A larger one had too many digits to be one. SHA-256 hex digests
+ * are skipped: they are fingerprints the engine wrote, and their digit runs would match by chance.
  */
 export function detailCarriesCardNumber(value: JsonValue): boolean {
   if (typeof value === "string") return textCarriesCardNumber(value);
-  if (typeof value === "number") return (Number.isInteger(value) && !Number.isSafeInteger(value) && Math.abs(value) < CARD_NUMBER_BOUND) || textCarriesCardNumber(String(value));
+  if (typeof value === "number") return (Number.isInteger(value) && !Number.isSafeInteger(value) && Math.abs(value) <= CARD_NUMBER_BOUND) || textCarriesCardNumber(String(value));
   if (value === null || typeof value !== "object") return false;
   if (Array.isArray(value)) return value.some(detailCarriesCardNumber);
   return Object.entries(value).some(([key, item]) => textCarriesCardNumber(key) || detailCarriesCardNumber(item));

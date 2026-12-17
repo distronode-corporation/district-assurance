@@ -256,6 +256,9 @@ export const LEXEME = /\p{Nd}+|\p{L}[\p{L}\p{M}]*/gu;
 export const SEPARATOR_CLASS = String.raw`[\s\p{Pd}\u2212\p{Cf}\p{M}.,/_\u00b7]`;
 const SEPARATOR = new RegExp(`^${SEPARATOR_CLASS}*$`, "u");
 
+/** Marks at the end of a word, matched only from the first of them, so a long run is read once. */
+const TRAILING_MARKS = /(?<!\p{M})\p{M}+$/u;
+
 const NUMERAL = /^\p{Nd}/u;
 const DECIMAL_DIGIT = /^\p{Nd}$/u;
 
@@ -278,18 +281,21 @@ function asciiDigits(raw: string): string {
 
 function lexemes(text: string, vocab: Vocabulary): Lexeme[] {
   const out: Lexeme[] = [];
+  const known = (word: string) => vocab.number(word) !== undefined || vocab.connects(word) || vocab.fills(word);
   let lastEnd = 0;
   for (const match of text.matchAll(LEXEME)) {
     let raw = match[0];
     const start = match.index;
     const joined = out.length > 0 && SEPARATOR.test(text.slice(lastEnd, start));
     let word = raw.normalize("NFC").toLowerCase();
-    // Marks after a word that is no word with them ("four" and U+0301) are separators, as marks
-    // between words are; a decomposed accent inside a word ("veintiu" U+0301 "n") stays part of it.
-    const bare = raw.replace(/\p{M}+$/u, "");
-    if (bare !== raw && vocab.number(word) === undefined && vocab.number(bare.normalize("NFC").toLowerCase()) !== undefined) {
+    // Marks after a number word, connector or filler that is none with them ("four" or "um" and
+    // U+0301) are separators, as marks between words are; a decomposed accent inside a word
+    // ("veintiu" U+0301 "n") stays part of it.
+    const bare = raw.replace(TRAILING_MARKS, "");
+    const bareWord = bare.normalize("NFC").toLowerCase();
+    if (bare !== raw && !known(word) && known(bareWord)) {
       raw = bare;
-      word = bare.normalize("NFC").toLowerCase();
+      word = bareWord;
     }
     out.push({ raw, digits: NUMERAL.test(raw) ? asciiDigits(raw) : null, word, number: vocab.number(word), connects: vocab.connects(word), fills: vocab.fills(word), start, end: start + raw.length, joined });
     lastEnd = start + raw.length;
