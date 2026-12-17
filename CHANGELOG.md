@@ -81,6 +81,13 @@ go through quietly now refuse with a clear error; each is listed below with what
   uploaded to their records (never the bytes), and an erasure deletes them along with those
   records' upload links. The store needs `listRecordDocuments` and `deleteRecordDocuments`, which
   `MemoryDocumentStore` has; the engine is not built with a store that lacks them.
+- **Read-only views of a call's payments and texted code.** `engine.payments(callId)` answers
+  the call's payment links and saved-card charges with their status, the amount read back and
+  whether it was confirmed, and the channel chosen for the next link, as a copy and never with
+  the number or address a link went to. `engine.textCodeStatus(callId)` answers `none`, `refused`
+  or `held`, so a host's own code can stop instead of asking for a code that was never texted.
+  A host that read these from its session store can switch to them: the store's record shape is
+  not part of the public API.
 
 ### Changed
 
@@ -137,6 +144,25 @@ go through quietly now refuse with a clear error; each is listed below with what
   `precondition_failed` for a call that owes a duress alert on an engine without a
   `duressNotifier`, instead of answering 0. Keep the notifier wired while any subject may still be
   flagged.
+- **Ledger detail is checked for card numbers in numbers and keys too.** Detail that holds a
+  card number as a number, or as an object key, is now refused as one in a string already was,
+  and so is an integer too large for JavaScript to hold exactly, up to and including 10^19.
+  A host that writes long numeric ids into ledger detail should write them as text that is not a
+  card number, or leave them out.
+- **Only a receipt body verifies as a receipt.** `checkReceipt` and `verifyReceipt` now also
+  require `v` to be `1` and `receiptId`, `callId` and `workspaceId` to be strings, so a document
+  of another shape signed with the receipt key is never read as a receipt.
+  `scripts/verify-receipt.mjs` and the reference server's page answer the same. Every receipt the
+  engine has issued has this shape and still verifies.
+- **The release workflow is stricter about what it runs and reaches.** The benchmark comparison
+  runs an earlier release's code only from a tag that passes `gitsign verify-tag` as made by the
+  release workflow on main. The publish job is set to block network egress except to the hosts the
+  audit logs of earlier publish runs recorded (GitHub, npm's registry, Sigstore and the Actions
+  service) and `release-assets.githubusercontent.com`, which a CI run's log shows `setup-node`
+  downloading Node.js from. Blocking has not run in a real publish yet: the next one is its first.
+  Every release job builds with one exact Node.js version, 24.22.3, instead of the latest 24.x, and
+  CI tests that version and 24.19.0, the oldest one supported. Nothing changes for anyone who uses
+  the package.
 
 ### Fixed
 
@@ -153,6 +179,10 @@ go through quietly now refuse with a clear error; each is listed below with what
   or stepped only with it (the page sends it as `X-Run-Key`), so a run's id alone no longer
   opens it. Each visitor holds 3 runs at most beside the shared pool of 20: a visitor who
   already holds 3 replaces their own oldest with a new one (#205).
+- **Card numbers read with hesitation sounds are redacted.** Redaction and live detection now
+  join the digits of a number across one hesitation sound ("4111 um 1111", "euh", "eh"), so a
+  card number read that way is removed whole. Digits are still not joined across words such as
+  "and", so amounts and references read side by side stay apart.
 
 ## [1.0.0] - 2026-11-28
 

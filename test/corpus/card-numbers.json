@@ -29,7 +29,10 @@
     { "name": "et outside a number ends a run", "text": "quarante et merci", "runs": ["40"] },
     { "name": "a decomposed accent is the same word", "text": "quatre ze\u0301ro deux", "runs": ["402"] },
     { "name": "words that are not numbers", "text": "constructor toString hasOwnProperty", "runs": [] },
-    { "name": "number words joined to numerals", "text": "forty two 42 double 4", "runs": ["424244"] }
+    { "name": "number words joined to numerals", "text": "forty two 42 double 4", "runs": ["424244"] },
+    { "name": "one hesitation sound inside a run does not end it", "text": "4111 um 1111, uh, 1111 euh 1111", "runs": ["4111111111111111"] },
+    { "name": "two hesitation sounds in a row end a run", "text": "4242 um uh 4242", "runs": ["4242", "4242"] },
+    { "name": "a hesitation sound outside a run is a word", "text": "um 4242 hmm", "runs": ["4242"] }
   ],
   "redact": [
     { "name": "numerals", "text": "card 4242424242424242 thanks", "redacted": "card [card number removed] thanks" },
@@ -48,7 +51,8 @@
     { "name": "a phone number is not a card number", "text": "four one six five five five zero one double zero", "redacted": "four one six five five five zero one double zero" },
     { "name": "a card after a phone number whose digits and the card's first ones pass Luhn", "text": "416 555 0021, 4111 1111 1111 1111", "redacted": "[card number removed]" },
     { "name": "a card after one digit that, with the card's first ones, passes Luhn", "text": "ref 6 4111 1111 1111 1111 ok", "redacted": "ref [card number removed] ok" },
-    { "name": "two cards after a phone number stay two", "text": "416-555-0001-4111-1111-1111-1111 4242.4242.4242.4242", "redacted": "416-[card number removed] [card number removed]" }
+    { "name": "two cards after a phone number stay two", "text": "416-555-0001-4111-1111-1111-1111 4242.4242.4242.4242", "redacted": "416-[card number removed] [card number removed]" },
+    { "name": "a card read with hesitation sounds", "text": "it is four one one one um one one one one uh one one one one hmm one one one one ok", "redacted": "it is [card number removed] ok" }
   ],
   "live": [
     {
@@ -117,6 +121,36 @@
       "chunks": ["I am forty two", "and I live at twelve thirty four", "Main Street"],
       "interrupts": [false, false, false],
       "digits": [2, 4, 0]
+    },
+    {
+      "name": "a run continues across chunks after a trailing hesitation sound",
+      "chunks": ["4111 um", "1111"],
+      "interrupts": [false, true],
+      "digits": [4, 8]
+    },
+    {
+      "name": "a run continues across chunks after a hesitation sound and a trailing double",
+      "chunks": ["1 2 3 4 5 6 um double", "4"],
+      "interrupts": [false, true],
+      "digits": [6, 8]
+    },
+    {
+      "name": "a run continues across chunks after a hesitation sound and a trailing triple",
+      "chunks": ["1 2 3 4 5 6 um triple", "4"],
+      "interrupts": [false, true],
+      "digits": [6, 9]
+    },
+    {
+      "name": "two hesitation sounds in a row end a run across chunks too",
+      "chunks": ["1 2 3 4 5 6 um um", "4 4"],
+      "interrupts": [false, false],
+      "digits": [0, 2]
+    },
+    {
+      "name": "combining marks after a hesitation sound are separators",
+      "chunks": ["4111 um\u0301 11", "um\u0301", "11"],
+      "interrupts": [false, false, true],
+      "digits": [6, 6, 8]
     }
   ]
 }

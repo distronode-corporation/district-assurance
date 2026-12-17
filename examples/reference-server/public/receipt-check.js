@@ -73,7 +73,7 @@ export async function sha256Hex(text) {
  * A key with `retiredAt` verifies only a receipt issued before it was retired: such a receipt is
  * `valid_retired_key`, with the time, and one issued at or after it is `retired_key_after`.
  *
- * @returns {Promise<{ ok: boolean, reason: "valid" | "valid_retired_key" | "wrong_alg" | "unknown_kid" | "bad_key" | "retired_key_after" | "malformed_signature" | "malformed_body" | "signature_mismatch", retiredAt?: string }>}
+ * @returns {Promise<{ ok: boolean, reason: "valid" | "valid_retired_key" | "not_a_receipt" | "wrong_alg" | "unknown_kid" | "bad_key" | "retired_key_after" | "malformed_signature" | "malformed_body" | "signature_mismatch", retiredAt?: string }>}
  */
 export async function checkReceipt(receipt, keys) {
   // Read once, and the body serialized once: the issue time checked against a retirement is read
@@ -88,6 +88,9 @@ export async function checkReceipt(receipt, keys) {
     // Judged below, after the signature and the key, as a malformed body.
   }
   const snapshot = text === null ? body : JSON.parse(text);
+  // Only a receipt body verifies as a receipt, whatever else its key signed (an access grant, a
+  // host's own document), as in the engine.
+  if (text !== null && !isReceiptShaped(snapshot)) return { ok: false, reason: "not_a_receipt" };
   if (alg !== "ES256") return { ok: false, reason: "wrong_alg" };
   const jwk = keys.find((k) => k.kid === kid);
   if (jwk === undefined) return { ok: false, reason: "unknown_kid" };
@@ -119,6 +122,17 @@ export async function checkReceipt(receipt, keys) {
   const ok = await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, signature, payload);
   if (!ok) return { ok: false, reason: "signature_mismatch" };
   return retiredAt === null ? { ok: true, reason: "valid" } : { ok: true, reason: "valid_retired_key", retiredAt };
+}
+
+/**
+ * A receipt body's identity: version 1, and its receipt, call and workspace ids as strings.
+ *
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+function isReceiptShaped(value) {
+  const body = /** @type {Record<string, unknown> | null} */ (value);
+  return body?.v === 1 && typeof body.receiptId === "string" && typeof body.callId === "string" && typeof body.workspaceId === "string";
 }
 
 /**

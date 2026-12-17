@@ -409,7 +409,11 @@ most 5 per subject and 10 per calling number in 24 hours, 60 seconds apart, coun
 engines in the shared `CodeStore` before the text goes out (tested). A refused send answers exactly
 like a sent one, with a code that never matches and the same tries and expiry, and in the same
 steps: the answer never waits for the SMS adapter, which runs after the reply, so its time cannot
-tell a sent code from a refused one (tested). The line never tells a caller that a limit was hit or
+tell a sent code from a refused one (tested). The host's own code can read which it was
+(`textCodeStatus`): a send recorded as failed reads as `refused`, and so does one never claimed on
+the call within its hold, even when nothing more about it could be recorded (tested). A send that
+was claimed reads as `held` unless its failure was recorded. The status is for the host only, never
+the caller or the model. The line never tells a caller that a limit was hit or
 which one (tested); the ledger says why. A withheld calling number is held to the per-subject limit
 only. One-time access codes count against the same per-subject limit in the same `CodeStore`, so the
 two kinds of code share one budget; a limited request texts nothing (tested). Access codes are not
@@ -841,7 +845,9 @@ the provider.
 **Controls:** Pay is by a hosted payment page; the engine sees a link id and a status, never a card
 number. Card numbers in transcripts are detected (SPEC.md section 24: the Luhn check over digits
 in any script and over spoken numbers, read digit by digit, as numbers such as "forty two",
-"quarante-deux" or "cuarenta y dos", or with "double" and "triple") and replaced, and the host is
+"quarante-deux" or "cuarenta y dos", or with "double" and "triple", and across one hesitation
+sound between groups such as "um", "euh" or "eh", though not across words such as "and") and
+replaced, and the host is
 told to interrupt (tested over a shared JSON corpus). English and French number words are read on
 every call, since callers switch between them; Spanish ones on a Spanish call, and on text
 redacted with no call, since some Spanish numbers are English words ("once", "dos") (tested).
@@ -855,8 +861,10 @@ Digits read just before a card number (a phone number, a reference) never leave 
 clear: every match in a run (13 to 19 digits that pass the Luhn check, starting and ending on a
 numeral or spoken number) is inside what is removed, a false match before the card included, and
 SINs and health card numbers are found the same way (tested). Intake refuses a value carrying a
-card number, in a text field or a number field, and the ledger refuses detail carrying one
-(tested). Keypad card capture is not built: it is planned only through a PCI-certified carrier
+card number, in a text field or a number field, and the ledger refuses detail carrying one, in a
+string, a number or an object key (tested). An integer too large to be held exactly, above
+`Number.MAX_SAFE_INTEGER` and up to and including 10^19, is refused whatever its digits, since they
+were rounded before the check (tested). Keypad card capture is not built: it is planned only through a PCI-certified carrier
 service on a call path where tones never reach this engine (PAY-6), after an assessor's scoping.
 Nothing here is a PCI DSS attestation; a host's scope depends on its whole call path.
 
@@ -881,7 +889,9 @@ still verifies after it (tested). The ring publishes only public P-256 members a
 with a private part, two keys with one kid, or a kid that matches no signer (tested). Anyone can
 check a receipt without this package with `scripts/verify-receipt.mjs`, which has no dependencies,
 refuses a key set fetched over plain http from another machine, and reports a tampered receipt as
-invalid (tested). A step's ledger entries are saved with the step itself (an outbox in the call
+invalid (tested). The engine's `checkReceipt`, that script and the reference server's page all
+refuse a signed document that is not a receipt, one without `v` 1 and string `receiptId`, `callId`
+and `workspaceId`, even when a receipt key signed it (tested). A step's ledger entries are saved with the step itself (an outbox in the call
 record) and appended by event id, once each; a ledger that fails leaves them pending, and the next
 write or `flushLedger` appends them, so no saved step is ever missing from the ledger for good
 (tested). A call nobody writes again is caught up by `flushPending`, a background flush the host
@@ -1129,8 +1139,14 @@ waits for it, so a failed image leaves the tag to be resumed (tested). `gitsign 
 release"). The release pull request's approval is the only person's act, so a compromised
 maintainer account that can approve one can release; the default branch's rules (the code
 owner's approval, required checks) are what hold that act. The
-runners' egress is audited, not blocked (harden-runner); before the second publish it switches to
-block, allowing only the endpoints the first real publish run's audit log shows.
+publish job is set to block egress (harden-runner) except to the hosts the audit logs of the real
+publish runs recorded (GitHub's API and git, npm's registry, Sigstore's Fulcio and Rekor, and the
+Actions service) and the host setup-node downloads Node.js from, which a CI run's audit log shows,
+not a publish run's. No real publish has run with the block yet, so the list is untested until the
+next one; a host missing from it stops that publish. The other release jobs' egress is
+audited. Every release job builds with one pinned Node.js version, normally the runner's own. The benchmarks run the
+previous release's code only from a tag that passes `gitsign verify-tag` as made by the release
+workflow on main.
 
 ## Open questions
 
@@ -1351,7 +1367,7 @@ What is published, and how.
 
 | Id | STRIDE | Threat | Control | Status | Proof |
 |---|---|---|---|---|---|
-| release-1 | T | A published package differs from the reviewed source, or cannot be traced to it. | A release workflow (`release.yml`) with a reproducible pack, an exports smoke test, npm provenance and a signed SBOM attestation, which publishes every version from 0.1.0 on. Every published version (0.1.0 to 0.4.2) has been checked against this repository with `gh attestation verify` and its npm provenance (README.md, "Verify a release"). | covered | `pack.test.ts`: "requires every export target in the tarball" |
+| release-1 | T | A published package differs from the reviewed source, or cannot be traced to it. | A release workflow (`release.yml`) with a reproducible pack, an exports smoke test, npm provenance and a signed SBOM attestation, which publishes every version from 0.1.0 on. Every published version (0.1.0 to 0.4.2) has been checked against this repository with `gh attestation verify` and its npm provenance (README.md, "Verify a release"). The publish job is set to block egress except to the hosts real publish runs used and the one setup-node downloads Node.js from (known from a CI run); no real publish has run with the block yet. Every release job builds with one pinned Node.js version, and the benchmarks run an earlier release's code only from a tag that passes `gitsign verify-tag` as made by the release workflow on main. | covered | `pack.test.ts`: "requires every export target in the tarball"; `release-steps.test.ts`: "blocks egress in the publish job except to the hosts its audited runs reached and the Node.js download's"; `release-steps.test.ts`: "builds every job with one exact Node.js version, the one ci.yml tests"; `release-steps.test.ts`: "never takes a released tag that is not signed by this workflow on main, and moves on to one that is" |
 | release-2 | E | A host imports a runtime function of a module that was meant to stay internal. | The root entry point keeps the modules' runtime functions out. | covered | `entry-points.test.ts`: "keeps the runtime functions of the modules out of the root" |
 
 ### SessionStore

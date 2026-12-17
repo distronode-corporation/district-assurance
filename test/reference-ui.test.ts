@@ -28,7 +28,7 @@ import {
 } from "../examples/reference-server/src/script.ts";
 import { STATIC_FILES, UI_CSP } from "../examples/reference-server/src/static.ts";
 import { EngineError, canonicalJson, checkReceipt, signStripePayload, verifyReceipt, type AuditEntry, type PaymentLinks, type SignedReceipt } from "../src/index.ts";
-import { FixedClock, FakePaymentLinks } from "../src/testing/index.ts";
+import { FixedClock, FakePaymentLinks, generateTestSigner } from "../src/testing/index.ts";
 import { confirmAmount } from "./helpers.ts";
 
 interface CheckResult {
@@ -537,6 +537,21 @@ describe("reference UI: the page's checks (receipt-check.js, no DOM)", () => {
     lone.body.callId = "\ud800";
     assert.equal(verifyReceipt(lone, keys), false);
     assert.deepEqual(await check.checkReceipt(lone, keys), { ok: false, reason: "malformed_body" });
+  });
+
+  it("accepts only a receipt body, whatever else the receipt key signed, as checkReceipt does", async () => {
+    const signer = generateTestSigner("k1");
+    const published = [signer.publicJwk()];
+    const { receiptId: _r, ...noReceiptId } = receipt.body;
+    const bodies: unknown[] = [{ grantId: "g1", callId: "c1", workspaceId: "w1" }, null, "text", [receipt.body], noReceiptId, { ...receipt.body, v: 2 }, { ...receipt.body, callId: 7 }, { ...receipt.body, workspaceId: null }];
+    for (const body of bodies) {
+      const signature = Buffer.from(await signer.sign(new TextEncoder().encode(canonicalJson(body)))).toString("base64url");
+      const signed = { body, alg: "ES256", kid: "k1", signature } as unknown as SignedReceipt;
+      assert.deepEqual(await check.checkReceipt(signed, published), { ok: false, reason: "not_a_receipt" }, JSON.stringify(body));
+      assert.deepEqual(checkReceipt(signed, published), { valid: false }, "the engine agrees");
+    }
+    const page = readFileSync(new URL("../examples/reference-server/public/app.js", import.meta.url), "utf8");
+    assert.match(page, /\n {2}not_a_receipt: "/, "the page has words for it");
   });
 
   it("says a receipt its key signed before retiring is valid under a retired key, and refuses one signed after, as checkReceipt does", async () => {

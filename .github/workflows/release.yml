@@ -54,7 +54,8 @@ name: Release
 #                 package.json with `"private": true`), and the demo image built, not pushed. Only
 #                 the tag, publish and image jobs may ask for an OIDC token.
 # And beside them, needed by nothing:
-#   bench         the benchmarks of the previous release and of this one, one after the other on
+#   bench         the benchmarks of the previous release (a tag this file signed on main, checked
+#                 with `gitsign verify-tag`) and of this one, one after the other on
 #                 the same runner, and a case more than 20% slower reported in the run summary
 #                 (BENCHMARKS.md). It never fails or holds up a release.
 #
@@ -114,6 +115,14 @@ on:
 permissions:
   contents: read
 
+# The Node.js every job here builds, packs and publishes with: one exact version, the one the
+# ubuntu-24.04 runner image already has, so no job normally downloads Node. When the image moves
+# on, setup-node downloads this version (the publish job allows that download's host, so a rerun
+# of a tagged release still finishes) and the publish job says so in its summary: move this pin,
+# and ci.yml's and supply-chain.yml's, to the runner's version in the next release.
+env:
+  NODE_VERSION: 24.22.3
+
 # One release at a time, never cancelled half way: a second push waits, then sees the tag.
 concurrency:
   group: release
@@ -152,7 +161,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: ${{ env.NODE_VERSION }}
           package-manager-cache: false
       # A re-run of an old push run, or a dispatch that raced a newer push, may hold a commit main
       # has since moved past; it must still be on main.
@@ -413,7 +422,7 @@ jobs:
       # what gets published.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: ${{ env.NODE_VERSION }}
           package-manager-cache: false
       # The version the decide job read, read again from this checkout of the same commit.
       - name: package.json's version is the one decided
@@ -579,11 +588,31 @@ jobs:
       # Reads the npm-publish environment's deployment rules back (the first step).
       actions: read
     steps:
-      # Audit, not block, until the first real publish: its audit log gives the endpoint list, and
-      # the policy switches to block with that list before the second publish (SECURITY-MODEL.md).
+      # Block: only these hosts are reached. No real publish has run with it yet, and no pull request
+      # or dry run reaches this job, so the next publish is the list's first test: a missing host
+      # stops that run, and its log names the host. The list is what the audit logs of the real
+      # publish runs of 0.3.0 to 1.0.0 recorded, and one host more: GitHub's API and git (the
+      # environment check, the checkout and the SBOM attestation's storage), npm's registry (install,
+      # the registry check and the publish), Sigstore's Fulcio and Rekor (the SBOM attestation and
+      # npm provenance), and the Actions service (the OIDC token, from a host whose name changes
+      # between runs, and the artifact upload). The upload's blob storage host also changes
+      # between runs (productionresultssa<N>.blob.core.windows.net); harden-runner allows GitHub's
+      # own Actions storage hosts without a listing, as its audit log shows it fetching them. And
+      # release-assets.githubusercontent.com, only for setup-node to download the pinned Node.js
+      # when the runner image no longer has it: a real CI run's audit log shows that download
+      # reaching it (with github.com and api.github.com, already listed).
       - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
-          egress-policy: audit
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            github.com:443
+            registry.npmjs.org:443
+            fulcio.sigstore.dev:443
+            rekor.sigstore.dev:443
+            results-receiver.actions.githubusercontent.com:443
+            *.actions.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
       # The environment is only as good as its rules, and an environment GitHub created on first use
       # has none. Fails closed: a deployment rule that admits anything but main (or nothing at
       # all), or no answer from the API, and nothing is published.
@@ -609,10 +638,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The pinned Node is normally the runner's own. When the image has moved on, setup-node
+      # downloads it, and this says so, so the pin moves before the next release.
+      - name: The pinned Node.js is on the runner
+        run: |
+          set -euo pipefail
+          if [ ! -d "$RUNNER_TOOL_CACHE/node/$NODE_VERSION" ]; then
+            echo "::warning::Node.js $NODE_VERSION is not in this runner's tool cache (it has: $(ls "$RUNNER_TOOL_CACHE/node" 2> /dev/null | tr '\n' ' ')): setup-node downloads it. Move NODE_VERSION in release.yml, ci.yml and supply-chain.yml to the runner's version." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
       # registry-url as npm's trusted publishing guide has it. No cache, as everywhere here.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: ${{ env.NODE_VERSION }}
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
       - run: npm ci --ignore-scripts
@@ -758,7 +795,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: ${{ env.NODE_VERSION }}
           package-manager-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -917,7 +954,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: ${{ env.NODE_VERSION }}
           package-manager-cache: false
       - run: npm ci --ignore-scripts
       # The same rebuild and comparison as the publish job.
@@ -1035,6 +1072,9 @@ jobs:
       contents: read
     env:
       BENCH_RUNNER: ubuntu-24.04
+      # The same pin as the tag and guard jobs'. Move all three together.
+      GITSIGN_VERSION: 0.18.0
+      GITSIGN_SHA256: 2bc625472a08fea3bb6a57982c7d8b4978d1032251d305ceef3bf2ded0ca4483
     steps:
       - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
@@ -1046,11 +1086,21 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: ${{ env.NODE_VERSION }}
           package-manager-cache: false
+      - name: Install gitsign
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/gitsign" \
+            "https://github.com/sigstore/gitsign/releases/download/v${GITSIGN_VERSION}/gitsign_${GITSIGN_VERSION}_linux_amd64"
+          echo "${GITSIGN_SHA256}  $RUNNER_TEMP/gitsign" | sha256sum -c -
+          install -m 0755 "$RUNNER_TEMP/gitsign" /usr/local/bin/gitsign
+          gitsign --version
       # The nearest version tag below this one (a pre-release sorts before its release) that has a
-      # published GitHub release with its files: a tag pushed only for a dry run is no baseline.
-      # Asked of GitHub's API, so the job needs no registry access. None: nothing is compared.
+      # published GitHub release with at least one file: a tag pushed only for a dry run is no baseline.
+      # Asked of GitHub's API, so the job needs no registry access. Its code runs here, so it must
+      # also be a tag this workflow made and signed on main (as the guard checks), never one anyone
+      # with write access pushed by hand. None: nothing is compared.
       - name: The previous release
         id: previous
         env:
@@ -1066,8 +1116,16 @@ jobs:
           for tag in $(git -c versionsort.suffix=- tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname); do
             if [ "$found" = true ]; then
               released="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets --jq '(.isDraft | not) and (.assets | length > 0)' 2> /dev/null || echo false)"
-              if [ "$released" = "true" ]; then previous="$tag"; break; fi
-              echo "$tag has no published GitHub release with its files: not a baseline."
+              if [ "$released" != "true" ]; then
+                echo "$tag has no published GitHub release with its files: not a baseline."
+              elif gitsign verify-tag "$tag" \
+                --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@refs/heads/main" \
+                --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null 2>&1; then
+                previous="$tag"
+                break
+              else
+                echo "$tag is not signed by this workflow on main: not a baseline."
+              fi
             fi
             if [ "$tag" = "v$VERSION" ]; then found=true; fi
           done

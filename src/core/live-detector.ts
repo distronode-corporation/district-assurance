@@ -8,7 +8,8 @@
 // a call's transcript a chunk at a time and says to interrupt as soon as a run of digits reaches a
 // threshold (8 by default), before the caller has read a whole number. A run is read the same way
 // redaction reads it: numerals and spoken numbers in English, French or Spanish ("forty two",
-// "quarante-deux", "double four"), with only separators between them (redaction.ts, SEPARATOR_CLASS). There is
+// "quarante-deux", "double four"), with only separators or one filler between them ("4111 um 1111";
+// redaction.ts, SEPARATOR_CLASS and FILLER_WORDS). There is
 // no Luhn check: a partial number cannot pass one. A phone number read aloud also interrupts;
 // over-interrupting is accepted.
 //
@@ -18,6 +19,7 @@
 // long the run grows.
 
 import { EngineError } from "./errors.ts";
+import { FILLER_WORDS } from "./fillers.ts";
 import { digitRuns, LEXEME, NUMBER_LANGUAGES, numberLanguagesFor, SEPARATOR_CLASS, type NumberLanguage } from "./redaction.ts";
 import { isIntegerIn } from "./shape.ts";
 
@@ -38,13 +40,19 @@ export interface LiveDetection {
 }
 
 // After the last run, these may still continue it: separators, then at most one word that only
-// makes sense before more digits ("and", "et" or "y" inside a number, "double", "triple"). Kept
-// for every language: holding one more word than the call's language needs reads nothing new.
-const PENDING = new RegExp(`^${SEPARATOR_CLASS}*(?:(?:and|et|y|double|triple)${SEPARATOR_CLASS}*)?$`, "iu");
+// makes sense before more digits ("and", "et" or "y" inside a number, "double", "triple"), or one
+// hesitation sound a caller says inside a number ("um", "euh", FILLER_WORDS), alone or followed
+// by one such word. Two sounds in a row end the run, as in digitRuns. Kept for every language:
+// holding one more word than the call's language needs reads nothing new. The separators after a
+// word are read only once there is a word, so no two runs of them meet and a long one is read once.
+const CONTINUING = "and|et|y|double|triple";
+const FILLERS = Object.values(FILLER_WORDS).flat().join("|");
+const PENDING = new RegExp(`^${SEPARATOR_CLASS}*(?:(?:${FILLERS})(?:${SEPARATOR_CLASS}+(?:${CONTINUING}))?${SEPARATOR_CLASS}*|(?:${CONTINUING})${SEPARATOR_CLASS}*)?$`, "iu");
 const PENDING_WORD = new RegExp(`(?<!\\p{L})(?:double|triple)${SEPARATOR_CLASS}*$`, "iu");
 // Separators at the end of what is kept: dropped, since the next chunk is joined with a space,
-// so empty or separator-only chunks never grow the kept text.
-const TRAILING = new RegExp(`${SEPARATOR_CLASS}+$`, "u");
+// so empty or separator-only chunks never grow the kept text. Matched only from the first separator
+// of a run, so a long run is read once, not once from each of its characters.
+const TRAILING = new RegExp(`(?<!${SEPARATOR_CLASS})${SEPARATOR_CLASS}+$`, "u");
 
 // How a part of a run is read depends on its own words and on at most three words after it
 // (redaction.ts looks that far for "and", "et" and "quatre-vingt-dix-sept"); one more for margin.

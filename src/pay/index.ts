@@ -13,6 +13,7 @@ export {
   PAYMENT_EMAIL,
   SAVED_CARD_SCOPE,
   paylinkModule,
+  type CallPayments,
   type ChannelChoice,
   type FixedPaymentInput,
   type PaylinkChannelStep,
@@ -21,8 +22,10 @@ export {
   type PaylinkSlice,
   type PaymentChannelOffer,
   type PaymentInput,
+  type PaymentLinkView,
   type ReferencedPaymentInput,
   type SavedCardChargeAnswer,
+  type SavedCardChargeView,
 } from "./paylink.ts";
 export * from "./payment.ts";
 export {

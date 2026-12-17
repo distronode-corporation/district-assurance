@@ -16,6 +16,7 @@
 // insurance numbers, provincial health card numbers, and bank transit and account numbers. A
 // host composes the ones it wants with `composeRedactors`, card numbers first, then health card
 // numbers, SINs and bank numbers.
+import { FILLER_WORDS } from "./fillers.ts";
 import { SUPPORTED_LOCALES, type Locale } from "./runtime.ts";
 
 export type RedactionKind = "card_number" | "sin" | "health_card" | "bank_account";
@@ -183,15 +184,17 @@ const NUMBER_WORDS: Readonly<Record<NumberLanguage, ReadonlyMap<string, NumberWo
 /** The word inside a number in each language: "four hundred and two", "vingt et un", "cuarenta y uno". */
 export const NUMBER_CONNECTORS: Record<Locale, string> = { en: "and", fr: "et", es: "y" };
 
-/** The number words and connectors of some languages. Unknown names are ignored. */
+/** The number words, connectors and fillers of some languages. Unknown names are ignored. */
 interface Vocabulary {
   number(word: string): NumberWord | undefined;
   connects(word: string): boolean;
+  fills(word: string): boolean;
 }
 
 function vocabulary(languages: readonly NumberLanguage[]): Vocabulary {
   const known = NUMBER_LANGUAGES.filter((l) => languages.includes(l));
   const connectors = new Set(known.map((l) => NUMBER_CONNECTORS[l]));
+  const fillers = new Set(known.flatMap((l) => FILLER_WORDS[l]));
   return {
     number: (word) => {
       for (const l of known) {
@@ -201,6 +204,7 @@ function vocabulary(languages: readonly NumberLanguage[]): Vocabulary {
       return undefined;
     },
     connects: (word) => connectors.has(word),
+    fills: (word) => fillers.has(word),
   };
 }
 
@@ -214,6 +218,8 @@ interface Lexeme {
   number: NumberWord | undefined;
   /** Whether it is a connector ("and", "et", "y") in the languages read. */
   connects: boolean;
+  /** Whether it may sit between two parts of a run without ending it (FILLER_WORDS). */
+  fills: boolean;
   start: number;
   end: number;
   /** Only separators lie between this lexeme and the one before it. */
@@ -250,6 +256,9 @@ export const LEXEME = /\p{Nd}+|\p{L}[\p{L}\p{M}]*/gu;
 export const SEPARATOR_CLASS = String.raw`[\s\p{Pd}\u2212\p{Cf}\p{M}.,/_\u00b7]`;
 const SEPARATOR = new RegExp(`^${SEPARATOR_CLASS}*$`, "u");
 
+/** Marks at the end of a word, matched only from the first of them, so a long run is read once. */
+const TRAILING_MARKS = /(?<!\p{M})\p{M}+$/u;
+
 const NUMERAL = /^\p{Nd}/u;
 const DECIMAL_DIGIT = /^\p{Nd}$/u;
 
@@ -272,20 +281,23 @@ function asciiDigits(raw: string): string {
 
 function lexemes(text: string, vocab: Vocabulary): Lexeme[] {
   const out: Lexeme[] = [];
+  const known = (word: string) => vocab.number(word) !== undefined || vocab.connects(word) || vocab.fills(word);
   let lastEnd = 0;
   for (const match of text.matchAll(LEXEME)) {
     let raw = match[0];
     const start = match.index;
     const joined = out.length > 0 && SEPARATOR.test(text.slice(lastEnd, start));
     let word = raw.normalize("NFC").toLowerCase();
-    // Marks after a word that is no word with them ("four" and U+0301) are separators, as marks
-    // between words are; a decomposed accent inside a word ("veintiu" U+0301 "n") stays part of it.
-    const bare = raw.replace(/\p{M}+$/u, "");
-    if (bare !== raw && vocab.number(word) === undefined && vocab.number(bare.normalize("NFC").toLowerCase()) !== undefined) {
+    // Marks after a number word, connector or filler that is none with them ("four" or "um" and
+    // U+0301) are separators, as marks between words are; a decomposed accent inside a word
+    // ("veintiu" U+0301 "n") stays part of it.
+    const bare = raw.replace(TRAILING_MARKS, "");
+    const bareWord = bare.normalize("NFC").toLowerCase();
+    if (bare !== raw && !known(word) && known(bareWord)) {
       raw = bare;
-      word = bare.normalize("NFC").toLowerCase();
+      word = bareWord;
     }
-    out.push({ raw, digits: NUMERAL.test(raw) ? asciiDigits(raw) : null, word, number: vocab.number(word), connects: vocab.connects(word), start, end: start + raw.length, joined });
+    out.push({ raw, digits: NUMERAL.test(raw) ? asciiDigits(raw) : null, word, number: vocab.number(word), connects: vocab.connects(word), fills: vocab.fills(word), start, end: start + raw.length, joined });
     lastEnd = start + raw.length;
   }
   return out;
@@ -403,7 +415,8 @@ function part(lx: readonly Lexeme[], i: number): { digits: string; next: number 
  * Runs of digits in a text: numerals and spoken numbers in English, French or Spanish, with only
  * separators between them (SEPARATOR_CLASS). Spoken numbers are read as people say them: "forty two" is
  * 42, "quatre-vingt-dix" is 90, "double four" is 44, "forty two hundred" is 4200, and "four two"
- * is 4 then 2. Any other word ends a run. Only the given languages' words are read (every language
+ * is 4 then 2. One hesitation sound between two parts ("4111 um 1111", FILLER_WORDS) does not
+ * end a run. Any other word ends it. Only the given languages' words are read (every language
  * by default); numerals are read in any.
  */
 export function digitRuns(text: string, languages: readonly NumberLanguage[] = NUMBER_LANGUAGES): DigitPart[][] {
@@ -419,7 +432,10 @@ export function digitRuns(text: string, languages: readonly NumberLanguage[] = N
     if (!lx[i]!.joined) close();
     const p = part(lx, i);
     if (p === undefined) {
-      close();
+      // One filler right after a part ("4111 um 1111") leaves the run open: the next lexeme goes on
+      // with it only if it is joined to the filler and is a part. Two fillers in a row end the run.
+      const afterPart = run.length > 0 && run.at(-1)!.end === lx[i - 1]!.end;
+      if (!(afterPart && lx[i]!.fills)) close();
       i++;
     } else {
       run.push({ digits: p.digits, start: lx[i]!.start, end: lx[p.next - 1]!.end });

@@ -765,6 +765,93 @@ export function chosenPaymentChannel(record: CallRecord): PaymentChannel {
   return choice !== undefined && choice !== null ? choice.channel : paymentChannelOf(record);
 }
 
+/** A payment link as `engine.payments` shows it: what a host needs to follow it, never where it went. */
+export interface PaymentLinkView {
+  paymentId: string;
+  status: PaymentStatus;
+  amountMinor: number;
+  currency: string;
+  mode: PaymentMode;
+  /** The business's account at the provider, in `connect` mode; null in `platform` mode. */
+  connectedAccountId: string | null;
+  /** The provider's id for the hosted page (for example a Checkout Session id). */
+  linkId: string;
+  /** How the link is sent: by text for a request saved before channels existed. */
+  channel: PaymentChannel;
+  requestedAt: string;
+  /** When the link was sent; null while it is still being created or sent. */
+  sentAt: string | null;
+  /** The engine's deadline for the link; null until it is sent, and for a request saved before links had one. */
+  expiresAt: string | null;
+  settledAt: string | null;
+}
+
+/** A saved-card charge (PAY-4) as `engine.payments` shows it. */
+export interface SavedCardChargeView {
+  paymentId: string;
+  status: SavedCardChargeStatus;
+  amountMinor: number;
+  currency: string;
+  mode: PaymentMode;
+  connectedAccountId: string | null;
+  /** The provider's id for the charge, once it said `charged`; null otherwise. */
+  providerRef: string | null;
+  requestedAt: string;
+  settledAt: string | null;
+}
+
+/** What `engine.payments` answers: a copy, so nothing a host does with it reaches the call. */
+export interface CallPayments {
+  /** The call's payment links, in the order they were requested. */
+  links: PaymentLinkView[];
+  /** The call's saved-card charges, in the order they were made. */
+  charges: SavedCardChargeView[];
+  /** The amount last read back and not yet used by a link: its read-back digest, and whether the caller confirmed it. */
+  quote: { digest: string; amountMinor: number; currency: string; confirmed: boolean } | null;
+  /** The channel the caller chose for the next link, not yet used by one; null when none is pending. */
+  channel: PaymentChannel | null;
+}
+
+/**
+ * A call's payments, read from Paylink's part of the call (absent when Paylink was off: no
+ * payments). Only the fields named here, copied: never the number or address a link went to.
+ */
+export function callPayments(slice: PaylinkSlice | undefined): CallPayments {
+  if (slice === undefined) return { links: [], charges: [], quote: null, channel: null };
+  const quote = slice.quote ?? null;
+  return {
+    links: slice.payments.map((p) => ({
+      paymentId: p.paymentId,
+      status: p.status,
+      amountMinor: p.amountMinor,
+      currency: p.currency,
+      // A request saved before modes existed was taken on the host's own account: platform. It had
+      // no engine deadline either, so `expiresAt` is null for it, as for a link not sent yet.
+      mode: p.mode ?? "platform",
+      connectedAccountId: p.connectedAccountId ?? null,
+      linkId: p.linkId,
+      channel: p.channel ?? "text",
+      requestedAt: p.requestedAt,
+      sentAt: p.textedAt,
+      expiresAt: p.expiresAt ?? null,
+      settledAt: p.settledAt,
+    })),
+    charges: (slice.charges ?? []).map((c) => ({
+      paymentId: c.paymentId,
+      status: c.status,
+      amountMinor: c.amountMinor,
+      currency: c.currency,
+      mode: c.mode,
+      connectedAccountId: c.connectedAccountId,
+      providerRef: c.providerRef,
+      requestedAt: c.requestedAt,
+      settledAt: c.settledAt,
+    })),
+    quote: quote === null ? null : { digest: quote.digest, amountMinor: quote.amountMinor, currency: quote.currency, confirmed: quote.confirmedAt !== null },
+    channel: slice.channel?.channel ?? null,
+  };
+}
+
 /** Where a link goes, by its channel: the number on file, or the verified address on file with the business's name. */
 interface Destination {
   phone: string;

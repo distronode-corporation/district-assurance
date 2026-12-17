@@ -104,8 +104,9 @@ describe("anchor payload", () => {
     assert.equal(verifyReceipt(asReceipt(head), keys), false);
     assert.equal(verifyReceipt(asReceipt(new TextDecoder().decode(anchorPayload(head))), keys), false);
     assert.equal(verifyReceipt(asReceipt(JSON.parse(canonicalJson(head))), keys), false);
-    // The same key and the same kind of body do verify when signed as a receipt.
-    assert.equal(verifyReceipt(await signReceipt(signer, head as unknown as ReceiptBody), keys), true);
+    // The same key and the same fields do verify when signed as a receipt (a receipt's ids with them).
+    const ids = { v: 1, receiptId: "rcpt_1", callId: "c1", workspaceId: "w1" };
+    assert.equal(verifyReceipt(await signReceipt(signer, { ...ids, ...head } as unknown as ReceiptBody), keys), true);
   });
 
   it("knows a proof's shape", () => {
