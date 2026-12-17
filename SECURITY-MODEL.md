@@ -410,9 +410,10 @@ engines in the shared `CodeStore` before the text goes out (tested). A refused s
 like a sent one, with a code that never matches and the same tries and expiry, and in the same
 steps: the answer never waits for the SMS adapter, which runs after the reply, so its time cannot
 tell a sent code from a refused one (tested). The host's own code can read which it was
-(`textCodeStatus`): a send that failed, or that was never claimed on the call within its hold, reads
-as `refused` even when the failure could not be recorded, so a host is not left waiting for a text
-that never went out (tested). It is for the host only, never the caller or the model. The line never tells a caller that a limit was hit or
+(`textCodeStatus`): a send recorded as failed reads as `refused`, and so does one never claimed on
+the call within its hold, even when nothing more about it could be recorded (tested). A send that
+was claimed reads as `held` unless its failure was recorded. The status is for the host only, never
+the caller or the model. The line never tells a caller that a limit was hit or
 which one (tested); the ledger says why. A withheld calling number is held to the per-subject limit
 only. One-time access codes count against the same per-subject limit in the same `CodeStore`, so the
 two kinds of code share one budget; a limited request texts nothing (tested). Access codes are not
