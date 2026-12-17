@@ -116,6 +116,19 @@ describe("digitRuns", () => {
     assert.deepEqual(digitRuns("vingt et;un").map((r) => r.map((p) => p.digits)), [["20"], ["1"]]);
   });
 
+  it("reads each language's hesitation sounds only where its number words are read", () => {
+    const read = (text: string, languages: readonly ("en" | "fr" | "es")[]) => digitRuns(text, languages).map((r) => r.map((p) => p.digits).join(""));
+    assert.deepEqual(read("4242 eh 4242", ["es"]), ["42424242"]);
+    assert.deepEqual(read("4242 eh 4242", ["en", "fr"]), ["4242", "4242"], "eh is a Spanish sound only");
+    assert.deepEqual(read("4242 Euh 4242 Um 4242", ["en", "fr"]), ["424242424242"]);
+    // A sound after the last part leaves nothing open: the next word still ends the run.
+    assert.deepEqual(read("4242 um okay 4242", ["en"]), ["4242", "4242"]);
+    assert.equal(redact("4111 um 1111 uh 1111 erm 1111"), M);
+    // Digits join across a hesitation sound, never across a word such as "and": the limit, pinned.
+    assert.equal(redact("4111 um 1111 uh 1111 1111"), M);
+    assert.equal(redact("4111 um 1111 uh 1111 and 1111"), "4111 um 1111 uh 1111 and 1111");
+  });
+
   it("joins only the right words to tens, teens and scales", () => {
     const read = (text: string) => digitRuns(text).map((r) => r.map((p) => p.digits));
     assert.deepEqual(read("vingt et deux"), [["20"], ["2"]]);

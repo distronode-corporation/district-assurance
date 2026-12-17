@@ -255,8 +255,8 @@ describe("the shape that keeps an unsigned tag from publishing", () => {
     assert.ok(tag.indexOf("Create the signed tag") < tag.indexOf("Push the tag"), "verified before it is pushed");
   });
 
-  it("checks the gitsign download against the same pinned SHA-256 in both jobs that run it", () => {
-    for (const name of ["tag", "guard"]) {
+  it("checks the gitsign download against the same pinned SHA-256 in every job that runs it", () => {
+    for (const name of ["tag", "guard", "bench"]) {
       assert.match(job(name), /GITSIGN_VERSION: 0\.18\.0\n/, name);
       assert.match(job(name), /GITSIGN_SHA256: 2bc625472a08fea3bb6a57982c7d8b4978d1032251d305ceef3bf2ded0ca4483\n/, name);
       assert.match(script(job(name), "Install gitsign"), /sha256sum -c -/, name);

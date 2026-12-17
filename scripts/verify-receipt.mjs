@@ -59,6 +59,8 @@ function isUtcTime(value) {
 function check(receipt, keys, retired = { at: null }) {
   if (receipt === null || typeof receipt !== "object" || receipt.body === null || typeof receipt.body !== "object") return "not a receipt";
   if (receipt.body.v !== 1) return "an unknown receipt version";
+  // As the engine's checkReceipt: a body without a receipt's ids is not a receipt, whatever signed it.
+  if (typeof receipt.body.receiptId !== "string" || typeof receipt.body.callId !== "string" || typeof receipt.body.workspaceId !== "string") return "not a receipt";
   if (receipt.alg !== "ES256") return "an algorithm other than ES256";
   if (typeof receipt.kid !== "string" || typeof receipt.signature !== "string") return "not a receipt";
   const jwk = keys.find((k) => k !== null && typeof k === "object" && k.kid === receipt.kid);

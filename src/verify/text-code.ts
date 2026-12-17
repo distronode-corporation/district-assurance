@@ -56,6 +56,23 @@ export interface TextCodeState {
   tries: number;
 }
 
+/**
+ * Where a call's texted code stands, for the host's own code (`engine.textCodeStatus`): `none`
+ * before any send (and after the verification it was sent for was voided), `refused` when the
+ * send was refused (a number outside `textCodeCountryCodes`, or a send limit), so nothing was
+ * texted and no entry can match, and `held` when the call holds a code that went to the SMS
+ * adapter. The caller hears the same either way; never tell them, or the model, which it is.
+ */
+export type TextCodeStatus = "none" | "refused" | "held";
+
+/** The text code status of Badge's part of a call (absent when Badge was off: no code). */
+export function textCodeStatus(slice: BadgeSlice | undefined): TextCodeStatus {
+  // A call stored before the field was kept has none: no code.
+  const held = slice?.textCode ?? null;
+  if (held === null) return "none";
+  return held.digest === null ? "refused" : "held";
+}
+
 /** Whether the policy lets a code go to this number on file. No list means nowhere. */
 export function textCodeDestinationAllowed(policy: VerificationPolicy, phoneOnFile: string): boolean {
   return (policy.textCodeCountryCodes ?? []).some((prefix) => phoneOnFile.startsWith(`+${prefix}`));

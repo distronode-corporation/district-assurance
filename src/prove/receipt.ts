@@ -165,10 +165,14 @@ function checkOnce(receipt: SignedReceipt, keys: ReadonlyArray<JsonWebKey & { ki
   // The body is serialized once: the issue time checked below is read from those bytes, and those
   // bytes are what the signature is verified over, so no getter can answer two different times.
   const text = canonicalJson(body);
+  const signed = JSON.parse(text) as unknown;
+  // Only a receipt body verifies as a receipt: a body of any other shape signed under the receipt
+  // key (an access grant, a host's own document) is not one, whatever its signature.
+  if (!isReceiptShaped(signed)) return { valid: false };
   let retiredAt: string | null = null;
   if (retired !== undefined) {
     if (!isUtcTime(retired)) return { valid: false };
-    const issuedAt: unknown = (JSON.parse(text) as { issuedAt?: unknown }).issuedAt;
+    const issuedAt: unknown = signed.issuedAt;
     if (!isUtcTime(issuedAt) || Date.parse(issuedAt) >= Date.parse(retired)) return { valid: false };
     retiredAt = retired;
   }
@@ -180,6 +184,12 @@ function checkOnce(receipt: SignedReceipt, keys: ReadonlyArray<JsonWebKey & { ki
   } catch {
     return { valid: false };
   }
+}
+
+/** A receipt body's identity: version 1, and its receipt, call and workspace ids as strings. */
+function isReceiptShaped(body: unknown): body is Record<string, unknown> {
+  const b = body as Record<string, unknown> | null;
+  return b?.v === 1 && typeof b.receiptId === "string" && typeof b.callId === "string" && typeof b.workspaceId === "string";
 }
 
 /** An ISO 8601 UTC time as the engine writes it (`toISOString`). */

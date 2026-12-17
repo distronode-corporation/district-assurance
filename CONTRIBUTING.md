@@ -67,7 +67,8 @@ The suites need no network, no account and no key: tests inject a clock, ids and
 
 ## The whole local gate
 
-This is what CI's `test` job runs, on Ubuntu, macOS and Windows, on Node.js 24 and 24.19:
+This is what CI's `test` job runs, on Ubuntu, macOS and Windows, on Node.js 24.19.0 and the exact
+Node 24 version the release workflow builds with (`NODE_VERSION` in `release.yml`):
 
 ```sh
 npm ci --ignore-scripts
@@ -76,7 +77,7 @@ npm run typecheck
 npm run test:coverage    # 100% in every src/ file, each on its own (.c8rc.json)
 npm run build
 npm run demo
-node scripts/audit-pack.mjs                  # Linux and the latest Node 24 only
+node scripts/audit-pack.mjs                  # Linux and the pinned Node 24 only
 npm run bench -- --budget-ms 25 --out bench.json
 ```
 

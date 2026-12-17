@@ -92,7 +92,7 @@ describe("#72 hostile: signReceipt", () => {
     const { generateTestSigner } = await import("../src/testing/index.ts");
     const good = generateTestSigner("k1");
     const other = generateTestSigner("k1");
-    const body = { v: 1 } as never;
+    const body = { v: 1, receiptId: "rcpt_1", callId: "c1", workspaceId: "w1" } as never;
     const signed = await signReceipt(good, body);
     assert.equal(verifyReceipt(signed, [{ ...good.publicJwk(), kid: "k1" }]), true);
     const junk = { ...good, keyId: "k1", algorithm: "ES256" as const, sign: async () => randomBytes(64), publicJwk: () => good.publicJwk() };

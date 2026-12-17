@@ -160,13 +160,32 @@ describe("the previous release the benchmarks compare with", { skip: unix }, () 
   const tags = ["v0.3.0", "v0.2.1", "v0.2.0", "v0.2.0-rc.1", "v0.1.0"];
   /** gh answers for `release view <tag>`: true for a published release with files. */
   const gh = (published: string[]) => `tag="$3"; case " ${published.join(" ")} " in *" $tag "*) echo true ;; *) echo false ;; esac`;
-  const run = (published: string[]) =>
-    runStep(previous, { git: `printf '%s\\n' ${tags.join(" ")}`, gh: gh(published) }, { VERSION: "0.3.0", GITHUB_REPOSITORY: "o/r", GH_TOKEN: "x" });
+  /** gitsign answers for `verify-tag <tag> ...`: success only for a tag signed by the workflow on main, with that identity and issuer asked. */
+  const gitsign = (signed: string[]) =>
+    `[ "$1" = verify-tag ] || exit 2; case "$*" in *"--certificate-identity https://github.com/o/r/.github/workflows/release.yml@refs/heads/main --certificate-oidc-issuer https://token.actions.githubusercontent.com"*) ;; *) exit 3 ;; esac; case " ${signed.join(" ")} " in *" $2 "*) exit 0 ;; *) echo "invalid signature" >&2; exit 1 ;; esac`;
+  const run = (published: string[], signed: string[] = tags) =>
+    runStep(previous, { git: `printf '%s\\n' ${tags.join(" ")}`, gh: gh(published), gitsign: gitsign(signed) }, { VERSION: "0.3.0", GITHUB_REPOSITORY: "o/r", GH_TOKEN: "x" });
 
   it("takes the nearest earlier tag that has a published GitHub release with its files", () => {
     const r = run(["v0.2.0", "v0.1.0"]);
     assert.equal(r.code, 0, r.out);
     assert.equal(r.output, "tag=v0.2.0\n", "v0.2.1 was tagged but never released");
+  });
+
+  it("never takes a released tag that is not signed by this workflow on main, and moves on to one that is", () => {
+    const r = run(["v0.2.0", "v0.1.0"], ["v0.1.0"]);
+    assert.equal(r.code, 0, r.out);
+    assert.equal(r.output, "tag=v0.1.0\n");
+    assert.match(r.out, /v0\.2\.0 is not signed by this workflow on main: not a baseline/);
+    const none = run(["v0.2.0", "v0.1.0"], []);
+    assert.equal(none.code, 0, none.out);
+    assert.equal(none.output, "tag=\n", "no signed release: nothing is compared, and no tag's code runs");
+    assert.match(none.summary, /No earlier tag has a published GitHub release/);
+  });
+
+  it("installs the pinned gitsign before it looks for the previous release", () => {
+    const names = stepNames(job("bench"));
+    assert.ok(names.indexOf("Install gitsign") >= 0 && names.indexOf("Install gitsign") < names.indexOf("The previous release"), names.join(" | "));
   });
 
   it("finds none, and says in the summary that nothing is compared", () => {
@@ -180,7 +199,7 @@ describe("the previous release the benchmarks compare with", { skip: unix }, () 
     // git as a clone that lacks v0.3.0 until the step tags it: the listing then has it first.
     const older = tags.filter((t) => t !== "v0.3.0");
     const fakeGit = `if [ "$1" = tag ]; then printf '%s\\n' "$2" > "$RUNNER_TEMP/made"; exit 0; fi; [ -f "$RUNNER_TEMP/made" ] && cat "$RUNNER_TEMP/made"; printf '%s\\n' ${older.join(" ")}`;
-    const r = runStep(previous, { git: fakeGit, gh: gh(["v0.2.0", "v0.1.0"]) }, { VERSION: "0.3.0", GITHUB_REPOSITORY: "o/r", GH_TOKEN: "x" });
+    const r = runStep(previous, { git: fakeGit, gh: gh(["v0.2.0", "v0.1.0"]), gitsign: gitsign(tags) }, { VERSION: "0.3.0", GITHUB_REPOSITORY: "o/r", GH_TOKEN: "x" });
     assert.equal(r.code, 0, r.out);
     assert.equal(r.output, "tag=v0.2.0\n");
     assert.match(previous, /git tag "v\$VERSION" HEAD > \/dev\/null 2>&1 \|\| true/);
@@ -189,5 +208,55 @@ describe("the previous release the benchmarks compare with", { skip: unix }, () 
 
   it("skips the comparison when there is no baseline", () => {
     assert.match(step(job("bench"), "Compare with the previous release"), /if: steps\.previous\.outputs\.tag != ''/);
+  });
+});
+
+describe("the publish job's egress and the pinned Node.js", () => {
+  const publish = job("publish");
+
+  it("blocks egress in the publish job to the hosts its real runs reached, and nothing wider", () => {
+    const harden = publish.slice(publish.indexOf("uses: step-security/harden-runner"), publish.indexOf("\n      - ", publish.indexOf("uses: step-security/harden-runner")));
+    assert.match(harden, /egress-policy: block\n/);
+    const listed = harden.slice(harden.indexOf("allowed-endpoints: >")).split("\n").slice(1).map((l) => l.trim());
+    listed.splice(listed.findIndex((l) => !/^\S+:\d+$/.test(l)));
+    assert.deepEqual(listed, [
+      "api.github.com:443",
+      "github.com:443",
+      "registry.npmjs.org:443",
+      "fulcio.sigstore.dev:443",
+      "rekor.sigstore.dev:443",
+      "results-receiver.actions.githubusercontent.com:443",
+      "*.actions.githubusercontent.com:443",
+    ]);
+    assert.ok(stepNames(publish)[0] === "step-security/harden-runner", "the first step, before anything reaches the network");
+  });
+
+  it("builds every job with one exact Node.js version, the one ci.yml tests", () => {
+    const pinned = /\nenv:\n {2}NODE_VERSION: (\d+\.\d+\.\d+)\n/.exec(workflow);
+    assert.ok(pinned, "a workflow-level NODE_VERSION, major.minor.patch");
+    const versions = [...workflow.matchAll(/node-version: (.+)\n/g)].map((m) => m[1]);
+    assert.ok(versions.length >= 6, String(versions.length));
+    for (const v of versions) assert.equal(v, "${{ env.NODE_VERSION }}");
+    const ci = lf(readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8"));
+    assert.match(ci, new RegExp(`- \\{ label: "24\\.19", version: "24\\.19\\.0" \\}\\n {10}- \\{ label: "24", version: "${pinned[1]!.replaceAll(".", "\\.")}" \\}\\n`));
+    // The job names stay the ones the default branch's rules require.
+    assert.match(ci, /name: test \(\$\{\{ matrix\.os \}\}, node \$\{\{ matrix\.node\.label \}\}\)/);
+    const supplyChain = lf(readFileSync(new URL("../.github/workflows/supply-chain.yml", import.meta.url), "utf8"));
+    assert.match(supplyChain, new RegExp(`node-version: ${pinned[1]!.replaceAll(".", "\\.")}\\n`));
+  });
+
+  it("stops the publish before setup-node when the runner does not have the pinned Node.js", { skip: unix }, () => {
+    const names = stepNames(publish);
+    assert.ok(names.indexOf("The pinned Node.js is on the runner") < names.indexOf("actions/setup-node"), names.join(" | "));
+    const check = script(step(publish, "The pinned Node.js is on the runner"));
+    const at = (have: string[]) => {
+      const cache = mkdtempSync(join(root, "toolcache-"));
+      for (const v of have) mkdirSync(join(cache, "node", v), { recursive: true });
+      return runStep(check, {}, { RUNNER_TOOL_CACHE: cache, NODE_VERSION: "24.22.3" });
+    };
+    assert.equal(at(["24.22.3"]).code, 0);
+    const missing = at(["24.23.0"]);
+    assert.equal(missing.code, 1);
+    assert.match(missing.out, /Node\.js 24\.22\.3 is not in this runner's tool cache \(it has: 24\.23\.0 \)/);
   });
 });

@@ -981,6 +981,15 @@ export class Engine {
   }
 
   /** Judges a texted code and records a `text_code` factor. 5 tries per code, 10 minutes, used once. */
+  /**
+   * Whether the call holds a texted code, one whose send was refused, or none (`TextCodeStatus`).
+   * `sendTextCode` answers `{ sent: true }` either way; this is for the host's own code only, so it
+   * can stop rather than ask for a code that was never sent. Never tell the caller or the model.
+   */
+  async textCodeStatus(callId: string): Promise<textCode.TextCodeStatus> {
+    return textCode.textCodeStatus((await this.#read(callId)).modules[badge.BADGE] as unknown as badge.BadgeSlice | undefined);
+  }
+
   checkTextCode(callId: string, code: string): Promise<badge.KeypadResult> {
     return textCode.checkTextCode(this.#rt, callId, code);
   }
@@ -1211,6 +1220,15 @@ export class Engine {
    */
   chargeSavedCard(callId: string, input: paylink.PaymentInput): Promise<paylink.SavedCardChargeAnswer> {
     return paylink.chargeSavedCard(this.#rt, callId, input);
+  }
+
+  /**
+   * A call's payments, read only: its links and saved-card charges with their status, the amount
+   * read back and not yet used, and the channel chosen for the next link. A copy of the fields
+   * named in `CallPayments`, never the number or address a link went to; empty when Paylink was off.
+   */
+  async payments(callId: string): Promise<paylink.CallPayments> {
+    return paylink.callPayments((await this.#read(callId)).modules[paylink.PAYLINK] as unknown as paylink.PaylinkSlice | undefined);
   }
 
   /** Expires a call's texted links that are still open past their deadline (Paylink's link life). */

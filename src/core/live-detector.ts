@@ -8,7 +8,8 @@
 // a call's transcript a chunk at a time and says to interrupt as soon as a run of digits reaches a
 // threshold (8 by default), before the caller has read a whole number. A run is read the same way
 // redaction reads it: numerals and spoken numbers in English, French or Spanish ("forty two",
-// "quarante-deux", "double four"), with only separators between them (redaction.ts, SEPARATOR_CLASS). There is
+// "quarante-deux", "double four"), with only separators or one filler between them ("4111 um 1111";
+// redaction.ts, SEPARATOR_CLASS and FILLER_WORDS). There is
 // no Luhn check: a partial number cannot pass one. A phone number read aloud also interrupts;
 // over-interrupting is accepted.
 //
@@ -18,6 +19,7 @@
 // long the run grows.
 
 import { EngineError } from "./errors.ts";
+import { FILLER_WORDS } from "./fillers.ts";
 import { digitRuns, LEXEME, NUMBER_LANGUAGES, numberLanguagesFor, SEPARATOR_CLASS, type NumberLanguage } from "./redaction.ts";
 import { isIntegerIn } from "./shape.ts";
 
@@ -38,9 +40,11 @@ export interface LiveDetection {
 }
 
 // After the last run, these may still continue it: separators, then at most one word that only
-// makes sense before more digits ("and", "et" or "y" inside a number, "double", "triple"). Kept
-// for every language: holding one more word than the call's language needs reads nothing new.
-const PENDING = new RegExp(`^${SEPARATOR_CLASS}*(?:(?:and|et|y|double|triple)${SEPARATOR_CLASS}*)?$`, "iu");
+// makes sense before more digits ("and", "et" or "y" inside a number, "double", "triple") or a
+// filler a caller says inside a number ("um", "euh", FILLER_WORDS). Kept for every language:
+// holding one more word than the call's language needs reads nothing new.
+const CONTINUING = ["and", "et", "y", "double", "triple", ...Object.values(FILLER_WORDS).flat()];
+const PENDING = new RegExp(`^${SEPARATOR_CLASS}*(?:(?:${CONTINUING.join("|")})${SEPARATOR_CLASS}*)?$`, "iu");
 const PENDING_WORD = new RegExp(`(?<!\\p{L})(?:double|triple)${SEPARATOR_CLASS}*$`, "iu");
 // Separators at the end of what is kept: dropped, since the next chunk is joined with a space,
 // so empty or separator-only chunks never grow the kept text.

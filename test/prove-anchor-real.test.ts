@@ -174,7 +174,8 @@ describe("the recorded Rekor v2 entry", () => {
     assert.equal(verifyReceipt(asReceipt(JSON.parse(canonicalJson({ seq: head.seq, hash: head.hash }))), keys), false);
     // The controls: r and s are the logged signature over the anchor payload, and the key verifies a real receipt.
     assert.equal(verify("sha256", payload, { key: fixtureSigner().publicKey, dsaEncoding: "ieee-p1363" }, raw), true);
-    assert.equal(verifyReceipt(await signReceipt(keyPairSigner("fixture", fixtureSigner().privateKey.export({ format: "jwk" })), { seq: head.seq, hash: head.hash } as unknown as ReceiptBody), keys), true);
+    const ids = { v: 1, receiptId: "rcpt_1", callId: "c1", workspaceId: "w1" };
+    assert.equal(verifyReceipt(await signReceipt(keyPairSigner("fixture", fixtureSigner().privateKey.export({ format: "jwk" })), { ...ids, seq: head.seq, hash: head.hash } as unknown as ReceiptBody), keys), true);
   });
 });
 

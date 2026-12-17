@@ -7,7 +7,7 @@ import { generateKeyPairSync, sign, verify, type JsonWebKey } from "node:crypto"
 import { describe, it } from "node:test";
 
 import type { AuditEntry, AuditInput, AuditLedger, ConsentRecord, ReceiptSigner } from "../src/core/adapters.ts";
-import { canonicalJson } from "../src/core/canonical.ts";
+import { canonicalJson, type JsonValue } from "../src/core/canonical.ts";
 import { EngineError } from "../src/core/errors.ts";
 import { wordingDigest } from "../src/prove/consent.ts";
 import {
@@ -30,7 +30,9 @@ import {
   receiptKeyRing,
   receiptKeySet,
   receiptPayload,
+  signDocument,
   signReceipt,
+  verifyDocument,
   verifyReceipt,
   type ReceiptBody,
   type ReceiptKeyRingOptions,
@@ -105,6 +107,21 @@ describe("audit ledger", () => {
     assert.equal(detailCarriesCardNumber("4242424242424242"), true);
   });
 
+  it("refuses a card number given as a number, or as an object key", () => {
+    const details: Array<{ [key: string]: JsonValue }> = [{ value: 4111111111111111 }, { list: [1, 4242424242424242] }, { 4242424242424242: "x" }, { outer: { "pan 4111 1111 1111 1111": 1 } }];
+    for (const detail of details) {
+      assert.equal(detailCarriesCardNumber(detail), true, JSON.stringify(detail));
+      assert.throws(
+        () => chainEntry(input("redaction.applied", detail), 1, GENESIS_HASH),
+        (e: unknown) => e instanceof EngineError && e.code === "invalid_input",
+      );
+    }
+    // Numbers and keys that hold no card number still pass: amounts, counts, a short number as a key.
+    assert.equal(detailCarriesCardNumber({ amountMinor: 15000, tries: 3, ratio: 0.5, 12: "x", "4242424242424241": 1 }), false);
+    // A SHA-256 hex digest as a key is a fingerprint, as it is as a value.
+    assert.equal(detailCarriesCardNumber({ [`${"4242424242424242"}${"a".repeat(48)}`]: true }), false);
+  });
+
   it("does not mistake a hex digest for a card number", () => {
     // 64 hex characters with a 16-digit Luhn-valid run inside.
     const digest = `${"4242424242424242"}${"a".repeat(48)}`;
@@ -158,6 +175,37 @@ describe("receipts", () => {
     assert.equal(verifyReceipt({ ...receipt, alg: "HS256" as "ES256" }, keys), false);
     assert.equal(verifyReceipt({ ...receipt, signature: receipt.signature.slice(4) }, keys), false);
     assert.equal(verifyReceipt(receipt, [{ kid: "k1", kty: "EC", crv: "P-256", x: "bad", y: "bad" }]), false);
+  });
+
+  it("verifies only a receipt body as a receipt, whatever else the receipt key signed", async () => {
+    const signer = generateTestSigner("k1");
+    const keys = [signer.publicJwk()];
+    const retiredKeys = [{ ...signer.publicJwk(), retiredAt: "2027-01-01T00:00:00.000Z" }];
+    const { v: _v, ...noVersion } = body();
+    const { receiptId: _r, ...noReceiptId } = body();
+    const bodies: unknown[] = [
+      { hello: "world" },
+      { issuedAt: at, text: "a host's own document" },
+      null,
+      "text",
+      [body()],
+      noVersion,
+      { ...body(), v: 2 },
+      { ...body(), v: "1" },
+      noReceiptId,
+      { ...body(), receiptId: 1 },
+      { ...body(), callId: null },
+      { ...body(), workspaceId: ["w1"] },
+    ];
+    for (const other of bodies) {
+      const signed = await signDocument(signer, other);
+      assert.equal(verifyDocument(signed, keys), true, "the signature itself is good");
+      assert.deepEqual(checkReceipt(signed as never, keys), { valid: false }, JSON.stringify(other));
+      assert.deepEqual(checkReceipt(signed as never, retiredKeys), { valid: false }, "under a retired key too");
+    }
+    // And no such body is issued as a receipt: signReceipt checks what it signed.
+    await assert.rejects(signReceipt(signer, { hello: "world" } as never), (e: unknown) => e instanceof EngineError && e.code === "invalid_input");
+    assert.deepEqual(checkReceipt(await signReceipt(signer, body()), retiredKeys), { valid: true, retiredAt: "2027-01-01T00:00:00.000Z" });
   });
 
   it("signs the policy version and config revision when the verification names them, and stays at version 1", async () => {

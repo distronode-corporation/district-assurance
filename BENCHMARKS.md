@@ -102,8 +102,10 @@ by name, so renaming a case shows it as removed and new.
 - **Every push and pull request** (`ci.yml`) runs `npm run bench -- --budget-ms 25` on every
   system and Node version of the matrix, so the scripts cannot rot. The numbers of a run that short
   are not used.
-- **Every release** (`release.yml`, the `bench` job) checks out the previous release tag and runs
-  its own benchmarks, then this release's, one after the other on the same `ubuntu-24.04` runner,
+- **Every release** (`release.yml`, the `bench` job) checks out the previous release tag, the
+  nearest earlier one that has a published GitHub release with its files and passes `gitsign
+  verify-tag` as made by the release workflow on main (so the hand-pushed, unsigned tags up to
+  v0.1.0 are never run), and runs its own benchmarks, then this release's, one after the other on the same `ubuntu-24.04` runner,
   and runs `bench/compare.ts` on the two. The comparison table goes to the run summary, and a case
   whose mean is more than 20% slower is marked there and raised as a warning. Shared runners are
   noisy, so one run never fails a release: no job needs the `bench` job, and it continues on

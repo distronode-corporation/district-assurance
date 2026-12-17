@@ -11,6 +11,7 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { SUPPORTED_LOCALES, isSupportedLocale } from "../src/engine.ts";
+import { FILLER_WORDS } from "../src/core/fillers.ts";
 import { BANK_WORDS, INTERRUPT_LINES, NUMBER_CONNECTORS, NUMBER_LANGUAGES_BY_LOCALE } from "../src/core/redaction.ts";
 import { AMOUNT_READBACK_TEXT } from "../src/pay/amount.ts";
 import { READBACK_WORDING } from "../src/file/readback.ts";
@@ -22,7 +23,7 @@ import { TEXT_CODE_TEXT } from "../src/verify/text-code.ts";
 import { rejects, setup } from "./helpers.ts";
 
 /** Every catalog in src/, by its exported name. The source scan below fails when one is missing here. */
-const CATALOGS: Record<string, Record<string, unknown>> = { IDENTITY_TEXT, PAYMENT_TEXT, AMOUNT_READBACK_TEXT, AMOUNT_REGION, NUMBER_LANGUAGES_BY_LOCALE, NUMBER_CONNECTORS, INTERRUPT_LINES, BANK_WORDS, ACCESS_CODE_TEXT, TEXT_CODE_TEXT, READBACK_WORDING, ACTION_WORDS, LIST_REGION, RECEIPT_LINK_TEXT, RECEIPT_EMAIL, CONTACT_NOTICE_TEXT, CHANNEL_KEY_TEXT, PAYMENT_EMAIL };
+const CATALOGS: Record<string, Record<string, unknown>> = { IDENTITY_TEXT, PAYMENT_TEXT, AMOUNT_READBACK_TEXT, AMOUNT_REGION, NUMBER_LANGUAGES_BY_LOCALE, NUMBER_CONNECTORS, FILLER_WORDS, INTERRUPT_LINES, BANK_WORDS, ACCESS_CODE_TEXT, TEXT_CODE_TEXT, READBACK_WORDING, ACTION_WORDS, LIST_REGION, RECEIPT_LINK_TEXT, RECEIPT_EMAIL, CONTACT_NOTICE_TEXT, CHANNEL_KEY_TEXT, PAYMENT_EMAIL };
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

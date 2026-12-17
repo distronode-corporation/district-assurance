@@ -855,8 +855,8 @@ Digits read just before a card number (a phone number, a reference) never leave 
 clear: every match in a run (13 to 19 digits that pass the Luhn check, starting and ending on a
 numeral or spoken number) is inside what is removed, a false match before the card included, and
 SINs and health card numbers are found the same way (tested). Intake refuses a value carrying a
-card number, in a text field or a number field, and the ledger refuses detail carrying one
-(tested). Keypad card capture is not built: it is planned only through a PCI-certified carrier
+card number, in a text field or a number field, and the ledger refuses detail carrying one, in a
+string, a number or an object key (tested). Keypad card capture is not built: it is planned only through a PCI-certified carrier
 service on a call path where tones never reach this engine (PAY-6), after an assessor's scoping.
 Nothing here is a PCI DSS attestation; a host's scope depends on its whole call path.
 
@@ -1129,8 +1129,12 @@ waits for it, so a failed image leaves the tag to be resumed (tested). `gitsign 
 release"). The release pull request's approval is the only person's act, so a compromised
 maintainer account that can approve one can release; the default branch's rules (the code
 owner's approval, required checks) are what hold that act. The
-runners' egress is audited, not blocked (harden-runner); before the second publish it switches to
-block, allowing only the endpoints the first real publish run's audit log shows.
+publish job's egress is blocked (harden-runner) to the hosts the audit logs of the real publish
+runs recorded: GitHub's API and git, npm's registry, Sigstore's Fulcio and Rekor, and the Actions
+service; the other release jobs' egress is audited. Every release job builds with one pinned
+Node.js version, taken from the runner's tool cache and never downloaded. The benchmarks run the
+previous release's code only from a tag that passes `gitsign verify-tag` as made by the release
+workflow on main.
 
 ## Open questions
 

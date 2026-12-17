@@ -71,7 +71,8 @@ jobs:
       # more input to a job whose whole output is a security verdict.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          # The exact version release.yml builds with (its NODE_VERSION): move the two together.
+          node-version: 24.22.3
           package-manager-cache: false
       # No `npm ci`, on purpose: `npm audit` reads package-lock.json and posts the resolved
       # tree to the advisory API, so this job runs no install scripts. The whole tree,

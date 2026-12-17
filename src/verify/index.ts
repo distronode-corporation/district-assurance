@@ -29,6 +29,7 @@ export {
   textCodeText,
   type TextCodeRefusal,
   type TextCodeState,
+  type TextCodeStatus,
 } from "./text-code.ts";
 export { CALLBACK, CALLBACKS_PLACED, MAX_CALLBACKS_PER_DAY, type CallbackOutcome } from "./callback.ts";
 export { DEFAULT_LOCKOUT, counterKeys, lockState, lockoutOf, numberKeyFor, type Lock, type Lockout, type LockoutSettings } from "./counters.ts";

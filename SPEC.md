@@ -378,6 +378,11 @@ up to the reply (only a country refusal, a property of the number on file, skips
 and the text goes out after it. The ledger then says which (`verification.code_sent`, or
 `verification.code_refused` with `reason`: `country`, `subject_limit`, `number_limit`, or
 `send_failed` when the SMS adapter failed; the send stays counted and the host hears nothing of it).
+`engine.textCodeStatus(callId)` tells the host's own code which it was: `none` before any send (and
+once the verification it was sent for is voided), `refused` when the call holds a code with no
+digest (nothing was texted), and `held` when it holds a code that went to the SMS adapter. It is
+for the host to stop rather than ask for a code that was never sent; the caller and the model are
+never told.
 Until that entry is written, `endCall` refuses (`precondition_failed`), sent or refused alike, for
 at most `TEXT_SEND_HOLD_SECONDS` (30) after the send, so a send's entry never follows
 `receipt.issued`; an adapter that answers after the hold, once the call has ended, writes nothing.
@@ -1742,7 +1747,11 @@ empty part.
   the call again.
 
 `verifyReceipt(receipt, keys)` picks the key by `kid` and returns false for any change, a wrong
-algorithm, a malformed signature or an unknown key.
+algorithm, a malformed signature or an unknown key. It also returns false for a body that is not
+a receipt body (`v` other than `1`, or a `receiptId`, `callId` or `workspaceId` that is not a
+string), even one whose signature is good: a document of another shape signed with the receipt
+key is never read as a receipt. The stand-alone verifier (`scripts/verify-receipt.mjs`) answers
+the same.
 
 The `ReceiptSigner` contract: `sign(payload)` returns an ES256 (ECDSA P-256 with SHA-256)
 signature over exactly the payload bytes, in IEEE P1363 form: `r || s`, each a 32-byte big-endian
@@ -2170,6 +2179,18 @@ provider to expire each texted link still open past its deadline (`expireLink`):
 request settles `expired` (and its flow step fails); on `not_open` it is left for the provider's
 webhook, which may still say paid. A link that was never texted never expires this way; it stays
 open to resume.
+
+**Reading a call's payments.** `engine.payments(callId)` answers a copy of the call's payments,
+read only: `links` (each request's `paymentId`, `status`, `amountMinor`, `currency`, `mode`,
+`connectedAccountId`, `linkId`, `channel` (`text` for a request saved before channels),
+`requestedAt`, `sentAt`, `expiresAt` and `settledAt`), `charges` (each saved-card charge's
+`paymentId`, `status`, `amountMinor`, `currency`, `mode`, `connectedAccountId`, `providerRef`,
+`requestedAt` and `settledAt`), `quote` (the amount read back and not yet used by a link: its
+read-back `digest`, `amountMinor`, `currency` and `confirmed`, or null) and `channel` (the channel
+chosen for the next link and not yet used, or null). It never holds the number or address a link
+went to. A call whose Paylink was off answers no payments; an unknown call is `unknown_call`. A host
+follows a call's payments with it rather than reading the session store, whose record shape is
+not part of the public API.
 
 **Cancel and call end.** `cancelPaymentLink(callId, paymentId)` closes a payment the caller no
 longer wants, through `PaymentLinks.cancel` when the adapter has it (idempotency key
@@ -3265,7 +3286,12 @@ controls, combining marks: `SEPARATOR_CLASS`). A numeral is any run of Unicode d
 is what is removed. English and French number words are read on every call, since callers switch
 between them; Spanish words only on a Spanish call (`Engine.redact` and a `LiveCardNumberDetector`
 given its `locale`), so on an English call "once" and "y" are words. A call started with
-`locale: "es"` is a Spanish call. Text redacted with no call reads every language. Any other word or punctuation ends a run. Joining this widely can join things
+`locale: "es"` is a Spanish call. Text redacted with no call reads every language. One
+hesitation sound between two parts of a run, with only separators on each side, does not end it
+(`um`, `uh`, `er`, `hmm` and the like in English, `euh`, `heu`, `hum`, `bah`, `ben` in French, `eh`,
+`em`, `ehm` in Spanish, read in the same languages as the number words), so `4111 um 1111` is one
+run; two in a row end it. Digits are not joined across words: any other word or punctuation ends a
+run, `and`, `et` and `y` outside a number included, so `4111 1111 and 4111 1111` is two runs. Joining this widely can join things
 that are not one number (a date beside an amount); over-redaction is the safe side, since the risk
 is a number reaching storage. Spoken numbers are read as people say them:
 
@@ -3298,8 +3324,8 @@ it overlaps into one finding. Every match is then inside a finding, and findings
 more (8 by default; an integer from 4 to 19, otherwise `invalid_input`), and `digits` counts the
 digits of the run still open at the end. There is no Luhn check, since a partial number cannot pass
 one, so a phone number read aloud interrupts too. A chunk that does not extend the run does not
-interrupt again. A run continues across chunks, also after a trailing `and`, `et`, `double` or
-`triple`. The detector keeps only the open run's text, without trailing separators, so empty or
+interrupt again. A run continues across chunks, also after a trailing `and`, `et`, `double`,
+`triple` or hesitation sound. The detector keeps only the open run's text, without trailing separators, so empty or
 separator-only chunks never grow what it keeps; it never returns it, and forgets it on `reset()`.
 The host owns one detector per call and speaks its fixed line on `interrupt`.
 
