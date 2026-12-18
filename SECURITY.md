@@ -30,8 +30,9 @@ The process is the one every repository in the organization follows (its
    developed privately where the report is still undisclosed, with a test that fails without it,
    and released as a new version. Fixes land in the latest release (see
    [Supported versions](#supported-versions)) rather than being backported. Where a fix needs
-   longer, a mitigation (a configuration change, a workaround or published guidance) is published
-   within the 30 days and you are told when the fix will follow.
+   longer, a mitigation (a configuration change, a workaround or guidance) is made available
+   within the 30 days without the vulnerability's details, and you are told when the fix will
+   follow.
 4. **Disclosure**: a GitHub security advisory for this repository once the fix is released, and an
    entry in [CHANGELOG.md](CHANGELOG.md).
 5. **Credit**: only with your agreement, the reporter is named in the advisory and in the changelog
