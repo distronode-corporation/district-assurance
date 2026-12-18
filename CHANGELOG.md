@@ -91,6 +91,8 @@ go through quietly now refuse with a clear error; each is listed below with what
 
 ### Changed
 
+- **The README shows the OpenSSF Baseline badge.** It sits right after the OpenSSF Best
+  Practices badge and links to the same project page (#237).
 - **The demo UI also answers the address a connection arrived on.** With its port, the IP address
   the server was reached on counts as this machine's own name, as `127.0.0.1` does, so a container
   platform's health check by address is answered. A rebound DNS name is still refused.
