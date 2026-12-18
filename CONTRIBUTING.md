@@ -90,6 +90,16 @@ Code follows oxlint's `correctness` rules (`.oxlintrc.json`) and TypeScript's `s
 the extra checks in `tsconfig.json`. Formatting follows `.editorconfig`, checked in CI with
 editorconfig-checker. Tests use `node:test` and `node:assert`, one file per area under `test/`.
 
+## Dependencies
+
+There are none at runtime ([ARCHITECTURE.md](ARCHITECTURE.md#dependencies), and ADR-3 in
+[DECISIONS.md](DECISIONS.md)). The development tools are pinned exactly in `package.json` and locked
+in `package-lock.json`, which CI installs with `npm ci`. Dependabot proposes npm, GitHub Actions and
+Docker updates weekly, once a release is 14 days old, and `supply-chain.yml` runs `npm audit`,
+OSV-Scanner and GitHub's dependency review. Choosing, pinning and tracking a dependency follows the
+organization's
+[dependency policy](https://github.com/distronode-corporation/.github/blob/main/GOVERNANCE.md#dependencies).
+
 ## Commits and pull requests
 
 - One change per pull request, with tests. New code in `src/` keeps every file at 100%.
@@ -115,7 +125,17 @@ is reviewed and accepted, which checks the `main` ruleset requires, who holds wh
 release is made is in [GOVERNANCE.md](GOVERNANCE.md).
 
 By contributing you agree that your contribution is licensed under the Apache License 2.0, as
-section 5 of the licence provides. There is no CLA and no sign-off requirement.
+section 5 of the licence provides. There is no CLA.
+
+Every commit carries a [Developer Certificate of Origin](https://developercertificate.org/)
+sign-off: a `Signed-off-by:` line naming the commit's author, which `git commit -s` adds. It
+certifies that you wrote the change, or otherwise have the right to submit it under the project's
+licence. The `dco` check fails a pull request with a commit that lacks one; add it with
+`git commit --amend --no-edit -s` for the last commit, or `git rebase --signoff origin/main` for
+several, then `git push --force-with-lease`. Dependabot's commits in its own pull requests are
+exempt. The organization's
+[CONTRIBUTING.md](https://github.com/distronode-corporation/.github/blob/main/CONTRIBUTING.md#sign-off-developer-certificate-of-origin)
+has the details.
 
 ## Docs
 

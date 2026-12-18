@@ -13,20 +13,22 @@ Include what you did, what happened, and what you expected. A proof of concept i
 required. Never include a real card number, a real person's details, a signing key or a webhook
 secret; if one is part of the problem, say where it appeared, not what it was.
 
-Expect an acknowledgement within a few working days. This is a small project with no paid bug
-bounty; what you get is credit in the changelog entry for the fix, if you want it.
+Expect an acknowledgement within 2 working days, an assessment within 7 days, and for a confirmed
+vulnerability a fix or a mitigation within 30 days of the report. This is a small project with no
+paid bug bounty; what you get is credit in the changelog entry for the fix, if you want it.
 
 ### How a report is handled
 
 The process is the one every repository in the organization follows (its
 [GOVERNANCE.md](https://github.com/distronode-corporation/.github/blob/main/GOVERNANCE.md#vulnerability-response)):
 
-1. **Acknowledgement** within a few working days.
-2. **Assessment** against this file and [SECURITY-MODEL.md](SECURITY-MODEL.md): whether it is in
-   [scope](#scope), how bad it is, and which versions it affects. You are kept informed in the
-   private advisory or by email.
-3. **Fix**, developed privately where the report is still undisclosed, with a test that fails
-   without it, and released as a new version. Fixes land in the latest release (see
+1. **Acknowledgement** within 2 working days.
+2. **Assessment** within 7 days, against this file and [SECURITY-MODEL.md](SECURITY-MODEL.md):
+   whether it is in [scope](#scope), how bad it is, and which versions it affects. You are kept
+   informed in the private advisory or by email.
+3. **Fix or mitigation** within 30 days of the report, for a confirmed vulnerability: developed
+   privately where the report is still undisclosed, with a test that fails without it, and released
+   as a new version. Fixes land in the latest release (see
    [Supported versions](#supported-versions)) rather than being backported.
 4. **Disclosure**: a GitHub security advisory for this repository once the fix is released, and an
    entry in [CHANGELOG.md](CHANGELOG.md).
