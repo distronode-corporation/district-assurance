@@ -95,8 +95,8 @@ editorconfig-checker. Tests use `node:test` and `node:assert`, one file per area
 There are none at runtime ([ARCHITECTURE.md](ARCHITECTURE.md#dependencies), and ADR-3 in
 [DECISIONS.md](DECISIONS.md)). The development tools are pinned exactly in `package.json` and locked
 in `package-lock.json`, which CI installs with `npm ci`. Dependabot proposes npm, GitHub Actions and
-Docker updates weekly, once a release is 14 days old (a security update comes as soon as its
-advisory lands), and `supply-chain.yml` runs `npm audit`, OSV-Scanner and GitHub's dependency
+Docker updates weekly, once a release is 14 days old (a security update skips that wait once a fixed
+version exists), and `supply-chain.yml` runs `npm audit`, OSV-Scanner and GitHub's dependency
 review. Choosing, pinning and tracking a dependency follows the organization's
 [dependency policy](https://github.com/distronode-corporation/.github/blob/main/GOVERNANCE.md#dependencies).
 
@@ -137,9 +137,10 @@ check fails a pull request with a commit that lacks one; to fix your own commits
 `user.name` and `user.email` to yours and run
 `git commit --amend --no-edit --allow-empty -s --reset-author` for the last commit, or, when
 every commit on the branch is yours and none is a merge,
-`git rebase --exec 'git commit --amend --no-edit --allow-empty -s --reset-author' origin/main`
-for several (it resets the author of every commit it replays, and drops merge commits with any
-change made inside one), then `git push --force-with-lease`. Dependabot's commits in its own
+`git rebase --exec 'git commit --amend --no-edit --allow-empty -s --reset-author' <base>`
+for several, where `<base>` is the base commit the failed check prints (it resets the author
+of every commit it replays, and drops merge commits with any change made inside one), then
+`git push --force-with-lease`. Dependabot's commits in its own
 pull requests are exempt, and so is a merge commit that only joins its parents, as GitHub's
 "Update branch" makes. The organization's
 [CONTRIBUTING.md](https://github.com/distronode-corporation/.github/blob/main/CONTRIBUTING.md#sign-off-developer-certificate-of-origin)
