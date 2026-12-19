@@ -97,7 +97,7 @@ go through quietly now refuse with a clear error; each is listed below with what
   in a pull request needs a Developer Certificate of Origin `Signed-off-by:` line matching its
   author, checked by a new `dco` workflow; CONTRIBUTING.md says how to add or repair one.
   SECURITY.md now gives the times a report can expect: an acknowledgement within 2 working days,
-  an assessment within 7 and a fix or mitigation within 30 (#239).
+  an assessment within 7 days and, for a confirmed vulnerability, a fix or mitigation within 30 days (#239).
 - **The demo UI also answers the address a connection arrived on.** With its port, the IP address
   the server was reached on counts as this machine's own name, as `127.0.0.1` does, so a container
   platform's health check by address is answered. A rebound DNS name is still refused.
