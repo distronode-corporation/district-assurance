@@ -95,10 +95,11 @@ go through quietly now refuse with a clear error; each is listed below with what
   Practices badge and links to the same project page (#237).
 - **Contributions carry a sign-off, and the security timeline is written down.** Commits in a
   pull request normally need a Developer Certificate of Origin `Signed-off-by:` line matching
-  their author, checked by a new `dco` workflow; commits Dependabot makes in its own pull requests
-  and GitHub's no-op "Update branch" merges are exempt. CONTRIBUTING.md says how to add or repair one.
-  SECURITY.md now gives the times a report can expect: an acknowledgement within 2 working days,
-  an assessment within 7 days and, for a confirmed vulnerability, a fix or mitigation within 30 days (#239).
+  their author, checked by a new `dco` workflow; commits Dependabot makes in its own pull
+  requests and GitHub's no-op "Update branch" merges are exempt. CONTRIBUTING.md says how to
+  add or repair one. SECURITY.md now gives the times a report can expect: an acknowledgement
+  within 2 working days, an assessment within 7 days and, for a confirmed vulnerability, a fix
+  or mitigation within 30 days (#239).
 - **The demo UI also answers the address a connection arrived on.** With its port, the IP address
   the server was reached on counts as this machine's own name, as `127.0.0.1` does, so a container
   platform's health check by address is answered. A rebound DNS name is still refused.
