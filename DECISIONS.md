@@ -756,3 +756,15 @@ Nothing is ever sent again.
 **Revisit** when a real provider adapter exists and a host needs charges inside a flow, or needs to
 resume an unknown charge on the call: both want the adapter's idempotency proven against the
 provider first.
+
+## ADR-41. Every commit carries a DCO sign-off
+
+**Decided.** Every commit in a pull request carries a Developer Certificate of Origin sign-off
+naming its author, and `dco.yml` checks it (CONTRIBUTING.md). Dependabot's commits in its own
+pull requests are exempt, and so is a merge commit that only joins its parents. This replaces
+"no sign-off requirement".
+**Why.** It is the organization's rule for every repository (its GOVERNANCE.md), adopted for the
+OpenSSF Baseline: each contribution records its author's statement that they may submit it under
+the licence. The alternatives were a contributor licence agreement, which asks more of a
+contributor and needs a signing service, and no record at all, which the Baseline does not accept.
+**Revisit** if the organization's rule changes.
