@@ -93,9 +93,10 @@ go through quietly now refuse with a clear error; each is listed below with what
 
 - **The README shows the OpenSSF Baseline badge.** It sits right after the OpenSSF Best
   Practices badge and links to the same project page (#237).
-- **Contributions carry a sign-off, and the security timeline is written down.** Each commit
-  in a pull request needs a Developer Certificate of Origin `Signed-off-by:` line matching its
-  author, checked by a new `dco` workflow; CONTRIBUTING.md says how to add or repair one.
+- **Contributions carry a sign-off, and the security timeline is written down.** Commits in a
+  pull request normally need a Developer Certificate of Origin `Signed-off-by:` line matching
+  their author, checked by a new `dco` workflow; commits Dependabot makes in its own pull requests
+  and GitHub's no-op "Update branch" merges are exempt. CONTRIBUTING.md says how to add or repair one.
   SECURITY.md now gives the times a report can expect: an acknowledgement within 2 working days,
   an assessment within 7 days and, for a confirmed vulnerability, a fix or mitigation within 30 days (#239).
 - **The demo UI also answers the address a connection arrived on.** With its port, the IP address
