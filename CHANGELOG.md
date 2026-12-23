@@ -192,6 +192,10 @@ go through quietly now refuse with a clear error; each is listed below with what
   join the digits of a number across one hesitation sound ("4111 um 1111", "euh", "eh"), so a
   card number read that way is removed whole. Digits are still not joined across words such as
   "and", so amounts and references read side by side stay apart.
+- **A flow with a missing step is refused when the config is checked.** `validateConfig` and
+  `configProblems` now report a `steps` list with a hole, which a host's own JavaScript can make
+  (JSON cannot). Such a config used to pass, and every start of that flow then threw a
+  `TypeError` (#241).
 
 ## [1.0.0] - 2026-11-28
 
