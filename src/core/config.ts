@@ -12,7 +12,7 @@ import type { JsonValue } from "./canonical.ts";
 import { EngineError } from "./errors.ts";
 import { problemMessage, type AssuranceModule, type FlowStep, type ModuleRegistry, type StepContext, type ValidationProblem } from "./module.ts";
 import { amountOver, scopeClass, stepAmount, validatePolicy, type VerificationPolicy } from "./policy.ts";
-import { isIntegerIn, isObject, unknownKeys } from "./shape.ts";
+import { isDenseArray, isIntegerIn, isObject, unknownKeys } from "./shape.ts";
 
 export const FLOW_CONFIG_VERSION = 1;
 
@@ -176,6 +176,11 @@ export function configProblems(config: unknown, registry: ModuleRegistry): Confi
     }
     for (const key of unknownKeys(flow, ["summary", "steps"])) problems.push({ path: `${path}.${key}`, code: "flow.unknown_field", params: { flow: name, key }, message: `${path}.${key}: not a flow field` });
     if (flow.summary !== undefined && typeof flow.summary !== "string") problems.push({ path: `${path}.summary`, code: "flow.summary", params: { flow: name }, message: `${path}.summary: must be a string` });
+    // `forEach` below skips a hole, which a started flow would then read as a step.
+    if (!isDenseArray(flow.steps)) {
+      problems.push({ path: `${path}.steps`, code: "flow.steps_sparse", params: { flow: name }, message: `${path}.steps: must be a list of steps with no holes` });
+      continue;
+    }
     let level = 0;
     let granted: string[] | null = null;
     const owners = new Set<AssuranceModule>();

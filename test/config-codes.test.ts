@@ -104,6 +104,7 @@ const PINNED: readonly string[] = [
   "flow.counters_adapter_missing",
   "flow.empty",
   "flow.name",
+  "flow.steps_sparse",
   "flow.summary",
   "flow.unknown_field",
   "gate.controller_missing",
