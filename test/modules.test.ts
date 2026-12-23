@@ -322,6 +322,17 @@ describe("pay: amounts and settlement", () => {
     assert.deepEqual(validateAmount(101, "cad", 100), ["amountMinor is above the limit"]);
   });
 
+  it("refuses a fraction of a currency Stripe charges only in whole units", () => {
+    for (const currency of ["isk", "ugx"]) {
+      assert.deepEqual(validateAmount(500, currency), []);
+      for (const amountMinor of [5, 550, 501]) {
+        assert.deepEqual(validateAmount(amountMinor, currency), [`amountMinor must end in 00 for ${currency}: it has two decimals, and a fraction cannot be charged`]);
+      }
+    }
+    assert.deepEqual(validateAmount(550, "huf"), []);
+    assert.deepEqual(validateAmount(5, "jpy"), []);
+  });
+
   it("settles as paid only when the provider says paid", () => {
     assert.equal(settlementFor({ kind: "completed", linkId: "l", paymentStatus: "paid" }), "paid");
     assert.equal(settlementFor({ kind: "completed", linkId: "l", paymentStatus: "unpaid" }), null);

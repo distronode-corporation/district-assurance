@@ -875,6 +875,12 @@ describe("reference server: the receipt page", () => {
     }
   }
 
+  it("shows a payment with the decimals it was charged in", async () => {
+    const payments = [{ paymentId: "pay_1", status: "paid", amountMinor: 500000, currency: "isk", mode: "platform", providerRef: "cs_1" }];
+    const html = await page(await signReceipt(signer, { ...body, payments }), [signer.publicJwk()], "en");
+    assert.match(html, /<dd>[^<]*5,000\.00, paid<\/dd>/);
+  });
+
   it("shows the verification, records, payments, consents and ledger head, every value escaped", async () => {
     const receipt = await signReceipt(signer, body);
     const en = await page(receipt, [signer.publicJwk()], "en");

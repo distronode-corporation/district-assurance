@@ -192,6 +192,10 @@ go through quietly now refuse with a clear error; each is listed below with what
   join the digits of a number across one hesitation sound ("4111 um 1111", "euh", "eh"), so a
   card number read that way is removed whole. Digits are still not joined across words such as
   "and", so amounts and references read side by side stay apart.
+- **The amount a caller hears is the amount Stripe charges, in every currency.** The read-back, the
+  payment text and email, and the receipt page showed some currencies, such as ISK, HUF and UGX,
+  100 times too high. They now use Stripe's decimals, and an ISK or UGX amount that does not end in
+  00 is refused, because Stripe cannot charge a fraction of them (#240).
 
 ## [1.0.0] - 2026-11-28
 

@@ -2077,6 +2077,12 @@ can create a link and still fail to answer), and calling `requestPayment` again 
 same payment id and idempotency keys; a different amount is refused. `requestPayment` returns the
 status it saw last and `expiresAt`.
 
+**Minor units.** `amountMinor` is in the unit Stripe charges the currency in, and every read-back,
+text, email and receipt page shows it with that unit's decimals, not with those `Intl` gives the
+currency. That is two decimals unless `src/pay/currency.ts` lists the currency: 500000 `isk` is
+5,000.00 ISK, and 500 `jpy` is 500 JPY. ISK and UGX cannot be charged in fractions, so an amount in
+them that does not end in 00 is refused.
+
 **Channels: text or email (0.3.0).** A link goes by text to the number on file, as before, or by
 email to the address the call kept for the subject, the same one a receipt email goes
 to, when Paylink's `channels` is `["text", "email"]` and the caller chose email. The engine never
@@ -2545,7 +2551,7 @@ Identity link: "Your one-time identity check link: URL" /
 "Votre lien de vérification d'identité, à usage unique : URL" / "Su enlace de verificación de
 identidad, de un solo uso: URL". Payment link: "Your secure payment link for AMOUNT: URL" /
 "Votre lien de paiement sécurisé pour AMOUNT : URL" / "Su enlace de pago seguro por AMOUNT: URL",
-with the amount formatted in the currency's own decimals, as in `en-CA`, `fr-CA` and `es-US`
+with the amount formatted in the decimals it is charged in (section 14), as in `en-CA`, `fr-CA` and `es-US`
 (`$1,500.50` in Spanish for US dollars). Texted code: "Your one-time verification code: CODE. It
 expires in 10 minutes. Do not share it." / "Votre code de vérification à usage unique : CODE. Il
 expire dans 10 minutes. Ne le communiquez à personne." / "Su código de verificación de un solo

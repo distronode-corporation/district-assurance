@@ -150,6 +150,7 @@ const PINNED: readonly string[] = [
   "module.unknown_field",
   "pay.amount_limit",
   "pay.amount_positive",
+  "pay.amount_whole",
   "pay.currency",
   "pay.method_refused",
   "pay.methods_duplicates",

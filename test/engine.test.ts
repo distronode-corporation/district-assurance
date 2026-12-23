@@ -1412,6 +1412,38 @@ describe("Engine pay", () => {
     assert.match(formatAmount("en", 150, "jpy"), /^JP¥150$|^¥150$/u);
     assert.match(formatAmount("fr", 15000, "cad"), /^150,00\s\$$/u);
   });
+
+  it("formats every amount as Stripe charges it, not with Intl's decimals", () => {
+    // The value a formatted amount says, whatever the locale's separators and symbol.
+    const said = (locale: "en" | "fr" | "es", amountMinor: number, currency: string): string => {
+      const text = /\d.*\d/u.exec(formatAmount(locale, amountMinor, currency))![0].replace(/[^\d.,]/gu, "");
+      return locale === "fr" ? text.replace(",", ".") : text.replaceAll(",", "");
+    };
+    const zero = ["bif", "clp", "djf", "gnf", "jpy", "kmf", "krw", "mga", "pyg", "rwf", "vnd", "vuv", "xaf", "xof", "xpf"];
+    const three = ["bhd", "jod", "kwd", "omr", "tnd"];
+    for (const locale of ["en", "fr", "es"] as const) {
+      for (const upper of Intl.supportedValuesOf("currency")) {
+        const currency = upper.toLowerCase();
+        const expected = zero.includes(currency) ? "123456" : three.includes(currency) ? "123.456" : "1234.56";
+        assert.equal(said(locale, 123456, currency), expected, `${locale} ${currency}`);
+      }
+      for (const currency of ["isk", "ugx", "huf", "twd"]) assert.equal(said(locale, 500000, currency), "5000.00", `${locale} ${currency}`);
+    }
+    assert.equal(said("en", 500, "ISK"), "5.00", "the code's letter case does not matter");
+  });
+
+  it("reads back and texts the amount the payment link is created with, and refuses a fraction of a krona", async () => {
+    const t = setup();
+    const callId = await verifiedCall(t);
+    const isk = { ...request, amountMinor: 500000, currency: "isk" };
+    await assert.rejects(t.engine.readBackPayment(callId, { ...isk, amountMinor: 500050 }), rejects("invalid_input", /must end in 00 for isk/));
+    const readBack = await t.engine.readBackPayment(callId, isk);
+    assert.match(readBack.text, /5,000\.00/);
+    await confirmAmount(t.engine, callId, isk);
+    await t.engine.requestPayment(callId, isk);
+    assert.match(t.messages.sent.at(-1)!.body, /5,000\.00/);
+    assert.equal(t.payments.created.at(-1)!.amountMinor, 500000, "sent to the provider unchanged");
+  });
 });
 
 describe("Engine pay: saved-card charges (PAY-4)", () => {

@@ -104,7 +104,7 @@ export type InstantPaymentMethod = "card" | "apple_pay" | "google_pay" | "link";
 export interface PaymentLinkRequest {
   callId: string;
   paymentId: string;
-  /** Integer, in the currency's minor unit (cents). */
+  /** Integer, in the unit Stripe charges the currency in (cents; 500 is 5 ISK, and 500 JPY). */
   amountMinor: number;
   /** ISO 4217, lower case. */
   currency: string;
@@ -223,7 +223,7 @@ export interface SavedCardChargeRequest {
   paymentId: string;
   /** The subject Badge matched on the call: the HMAC of the account number, never the number. */
   subjectKey: string;
-  /** Integer, in the currency's minor unit (cents): the amount the caller heard and confirmed. */
+  /** Integer, in the unit Stripe charges the currency in (cents; 500 is 5 ISK, and 500 JPY): the amount the caller heard and confirmed. */
   amountMinor: number;
   /** ISO 4217, lower case. */
   currency: string;
