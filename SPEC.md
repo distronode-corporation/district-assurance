@@ -2080,8 +2080,9 @@ status it saw last and `expiresAt`.
 **Minor units.** `amountMinor` is in the unit Stripe charges the currency in, and every read-back,
 text, email and receipt page shows it with that unit's decimals, not with those `Intl` gives the
 currency. That is two decimals unless `src/pay/currency.ts` lists the currency: 500000 `isk` is
-5,000.00 ISK, and 500 `jpy` is 500 JPY. ISK and UGX cannot be charged in fractions, so an amount in
-them that does not end in 00 is refused.
+5,000.00 ISK, and 500 `jpy` is 500 JPY. ISK and UGX cannot be charged in fractions, so an amount to
+pay in them that does not end in 00 is refused when it is validated, before any charge. Refunds
+are not checked for this.
 
 **Channels: text or email (0.3.0).** A link goes by text to the number on file, as before, or by
 email to the address the call kept for the subject, the same one a receipt email goes

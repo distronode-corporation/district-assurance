@@ -9,9 +9,10 @@
  * is not always the one `Intl` shows (ISK, HUF and UGX have no decimals there). Every amount shown
  * or spoken reads this table, so it is the amount charged.
  *
- * Source: https://docs.stripe.com/currencies, read on 2026-12-22 for the default of two decimals,
- * and for ISK, UGX, HUF and TWD having two. The entries below were not checked against that page
- * when they were written: check them there before relying on one.
+ * Source: https://docs.stripe.com/currencies, checked on 2026-12-22 for the default of two
+ * decimals, for ISK, UGX, HUF and TWD having two, and for the zero-decimal list. UGX is on that
+ * list too, but the page's special case for it (two decimals ending in 00) is the specific rule.
+ * The page names no three-decimal currency, so it does not confirm BHD, JOD, KWD, OMR and TND.
  */
 const CURRENCY_DECIMALS: ReadonlyMap<string, number> = new Map([
   ...["bif", "clp", "djf", "gnf", "jpy", "kmf", "krw", "mga", "pyg", "rwf", "vnd", "vuv", "xaf", "xof", "xpf"].map((c) => [c, 0] as const),
