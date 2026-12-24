@@ -270,6 +270,21 @@ access can never go below level 2, whatever a scope is called, and level 2 alway
 that is not something the caller knows. Pay by link is level 2 by default. There is no
 configuration UI: config and API come first.
 
+The registry says which modules and adapters the engine has. On a running engine it is
+`engine.registry`. Where none runs, such as the service that saves configs, build one with the names
+of the adapters your engine will have; one you leave out is reported as missing:
+
+```ts
+import { ModuleRegistry, builtInModules, validateConfig } from "district-assurance";
+
+const registry = new ModuleRegistry({
+  modules: builtInModules(), // and any outside module of yours
+  adapters: ["ledger", "sessions", "counters", "records", "carrier", "identity", "messages", "payments", "signer", "access", "accessSigner"],
+  capabilities: { payments: payments.capabilities, access: { controllers: ["lobby"] } }, // what those adapters declare
+});
+const problems = validateConfig(config, registry); // [] when the config can be saved
+```
+
 This config turns Gate on, so the engine needs Gate's adapters: its door controllers (`access`)
 and its grant signer (`accessSigner`), as in "Using the engine" below. The validator refuses the
 config without them, or with a target naming a controller the engine does not have.

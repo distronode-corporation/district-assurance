@@ -194,6 +194,10 @@ go through quietly now refuse with a clear error; each is listed below with what
 - **The simulator runs forms with a sensitive field.** `district-assurance simulate` refused them
   for want of a `fieldCipher` adapter, which a config file cannot give. It now uses a fake one, and
   prints that a sensitive answer was taken, never the answer. Your engine still needs its own.
+- **`validateConfig` without a registry answers a problem, not a crash.** It threw a `TypeError`,
+  though it promises never to throw. It and `configProblems` now report `config.no_registry`. The
+  README shows how to build a registry where no engine runs, for example in the service that saves
+  configs.
 - **Every hard lock is in the ledger and told.** A lock reached by an entry that did not count
   (the call ended, or verification restarted, while it was judged, or its judge threw) is now
   written as `verification.locked` and told to the `Notifier`, naming the counter that entry

@@ -1063,7 +1063,14 @@ a reused PIN reaches level 2 only with a texted code (`[pin, text_code]`), as a 
 - Flow names are lower-case letters, digits and hyphens, at most 64. A flow has at least one step.
 
 `validateConfig(config, registry)` never throws and returns every problem, each starting with its
-path (`modules.badge.settings: ...`, `flows.deposit.steps[2] (paylink.request): ...`). It checks
+path (`modules.badge.settings: ...`, `flows.deposit.steps[2] (paylink.request): ...`). The registry
+says which modules are installed and which adapters the engine has: `engine.registry` on a running
+engine, or, where none runs (a dashboard that saves configs), `new ModuleRegistry({modules, adapters,
+capabilities})` with `builtInModules()` and any outside module, the names of the adapters the engine
+will have, and what those adapters declare by name (the payments adapter's own `capabilities`, and
+`{controllers}`, the door controllers' names, for `access`). An adapter it does not name is reported
+as missing by each module that needs it. Without a registry the one problem is `config.no_registry`.
+It checks
 unknown fields at every level, the policy's shape and then its rules against the installed
 factors, every module's switch and settings, every adapter an enabled module's settings need,
 every step's module (installed and on) and the step itself, and, walking each flow in order, that
