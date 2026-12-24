@@ -440,7 +440,8 @@ transcript per field in the policy's `spoken.fields`: `submitFactor(callId, "spo
   `zéro` to `neuf`), letter names (`kay`, `zed`, `double u`; `ka`, `zède`, `double vé`, `i grec`),
   the NATO alphabet in both, and the traditional French alphabet in French (`Anatole` to `Zoé`).
   `as in` or `for` (English), `comme` or `comme dans` (French) after a letter must be followed by
-  a word starting with that letter, which confirms it. Any other word, `oh` in a digit's place,
+  a word starting with that letter, or by a two-word name of it (`x ray`, `double u`, `i grec`),
+  which confirms it. Any other word, `oh` in a digit's place,
   number words such as `ninety`, or a result not of the format is `unusable`. Nothing is guessed.
 - Formats, as normalised: `ca_postal_code` letter, digit, letter, digit, letter, digit, without
   D, F, I, O, Q, U, and without W or Z first (`K1A0B1`); `us_zip_code` five digits (ZIP+4 is

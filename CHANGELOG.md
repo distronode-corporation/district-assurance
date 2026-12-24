@@ -198,6 +198,9 @@ go through quietly now refuse with a clear error; each is listed below with what
   though it promises never to throw. It and `configProblems` now report `config.no_registry`. The
   README shows how to build a registry where no engine runs, for example in the service that saves
   configs.
+- **"X as in x-ray" is understood.** After "as in" or "for" ("comme" in French), a two-word name of
+  the same letter now confirms it: "x-ray", "double u", "i grec". Such an answer used to be
+  unusable, so the caller was asked again.
 - **Every hard lock is in the ledger and told.** A lock reached by an entry that did not count
   (the call ended, or verification restarted, while it was judged, or its judge threw) is now
   written as `verification.locked` and told to the `Notifier`, naming the counter that entry
