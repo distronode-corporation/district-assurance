@@ -41,10 +41,12 @@ describe("validateConfig: the registry", () => {
 
   it("none is one problem, never a throw", () => {
     const partial = { get: () => undefined, list: () => [], stepOwner: () => undefined, factorKinds: () => [], scopeClasses: () => ({}) };
-    for (const registry of [undefined, null, "registry", 7, [], {}, { adapters: new Set() }, partial, { ...partial, adapters: ["ledger"] }, { ...partial, adapters: {} }, { ...partial, adapters: new Set(), list: [] }]) {
-      const problems = configProblems(defaultConfig(), registry as never);
+    const own = built();
+    const without = (capabilities?: unknown) => ({ adapters: own.adapters, capabilities, get: own.get.bind(own), list: own.list.bind(own), stepOwner: own.stepOwner.bind(own), factorKinds: own.factorKinds.bind(own), scopeClasses: own.scopeClasses.bind(own) });
+    for (const registry of [undefined, null, "registry", 7, [], {}, { adapters: new Set() }, partial, { ...partial, adapters: ["ledger"] }, { ...partial, adapters: {} }, { ...partial, adapters: new Set(), list: [] }, without(), without(null), without(["door"])]) {
+      const problems = configProblems(entry("door"), registry as never);
       assert.deepEqual(problems.map((p) => [p.path, p.code, p.params]), [["", "config.no_registry", {}]]);
-      assert.deepEqual(validateConfig(defaultConfig(), registry as never), [problems[0]!.message]);
+      assert.deepEqual(validateConfig(entry("door"), registry as never), [problems[0]!.message]);
       assert.match(problems[0]!.message, /engine\.registry.*new ModuleRegistry/);
       assert.throws(() => assertConfig(defaultConfig(), registry as never), (e: unknown) => e instanceof ConfigError && e.details[0]!.code === "config.no_registry");
     }

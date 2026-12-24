@@ -99,7 +99,7 @@ export function validateConfig(config: unknown, registry: ModuleRegistry): strin
  */
 function isRegistry(value: unknown): value is ModuleRegistry {
   if (!isObject(value)) return false;
-  return ["get", "list", "stepOwner", "factorKinds", "scopeClasses"].every((method) => typeof value[method] === "function") && isObject(value.adapters) && typeof value.adapters.has === "function";
+  return ["get", "list", "stepOwner", "factorKinds", "scopeClasses"].every((method) => typeof value[method] === "function") && isObject(value.adapters) && typeof value.adapters.has === "function" && isObject(value.capabilities);
 }
 
 /** A module validator's problem, wrapped with the path and prefix composed here: the code and sentence stay its own. */
