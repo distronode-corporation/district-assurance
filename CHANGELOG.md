@@ -182,6 +182,9 @@ go through quietly now refuse with a clear error; each is listed below with what
 - **The carrier check works on a call saved by an older version.** A call stored before Badge kept
   its callback state made `checkCarrier` throw a `TypeError`. It now reads such a call as one that
   asked for no callback, and asks the carrier about the number on file.
+- **`npm run demo:e2e` waits for you to pay.** Its payment step answered `503 timeout` after 10
+  seconds, and so did reading the run back, while the person was still on the Stripe page. The
+  demo's server now waits as long as the payment link lives.
 - **Every hard lock is in the ledger and told.** A lock reached by an entry that did not count
   (the call ended, or verification restarted, while it was judged, or its judge threw) is now
   written as `verification.locked` and told to the `Notifier`, naming the counter that entry

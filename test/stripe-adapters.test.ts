@@ -14,6 +14,7 @@ import { e2eConfig, e2eScripts, shortSessionId, startE2eDemo } from "../examples
 import { createDemoWorld } from "../examples/reference-server/src/script.ts";
 import { StripeKeyRefused, assertTestModeSecretKey, stripeMetadataCallId, testModeCheckout } from "../examples/reference-server/src/stripe-adapters.ts";
 import { STRIPE_API_VERSION, StripeAdapterError, checkoutPaymentMethodTypes, type StripeCheckoutLinks } from "../src/stripe/index.ts";
+import { DEFAULT_LINK_LIFE_MINUTES } from "../src/pay/payment.ts";
 import { systemClock, type Clock, type PaymentLinkRequest } from "../src/index.ts";
 
 // Made up, shaped like a test key; never a real one.
@@ -562,6 +563,32 @@ describe("the live demo's scripts (e2e.ts) on the fake", () => {
       assert.deepEqual([after.view.results.at(-1)!.label, after.view.done], ["pay: Checkout link created (Stripe test mode)", true]);
     } finally {
       await new Promise<void>((resolve) => relay.close(() => resolve()));
+    }
+  });
+
+  it("waits over HTTP for a person who takes longer to pay than the server's usual 10 seconds", async () => {
+    const demo = await startE2eDemo(KEY, await freePort(), { apiBase: fake.base, pollMs: 100 });
+    try {
+      const life = e2eConfig().flows.visit!.steps.find((s) => s.type === "paylink.request")!.linkLifeMinutes ?? DEFAULT_LINK_LIFE_MINUTES;
+      assert.ok(demo.server.requestTimeout > (life as number) * 60_000, "a request outlives the payment link");
+      const json = { "content-type": "application/json" };
+      const run = (await (await fetch(`${demo.base}/demo/runs`, { method: "POST", headers: json, body: JSON.stringify({ flow: "visit" }) })).json()) as { runId: string; runKey: string };
+      const headers = { ...json, "x-run-key": run.runKey };
+      const next = () => fetch(`${demo.base}/demo/runs/${run.runId}/next`, { method: "POST", headers, body: "{}" });
+      for (let i = 0; i < 3; i++) assert.equal((await next()).status, 200);
+      const asked = performance.now();
+      const paying = next();
+      // A page reloaded meanwhile reads the run back: it waits for the step too.
+      const readBack = fetch(`${demo.base}/demo/runs/${run.runId}`, { headers });
+      setTimeout(() => (fake.sessions.get([...fake.sessions.keys()].at(-1)!)!.paidAfterReads = 1), 10_500);
+      for (const res of await Promise.all([paying, readBack])) {
+        assert.equal(res.status, 200);
+        const view = (await res.json()) as { results: Array<{ label: string; ok: boolean }> };
+        assert.deepEqual([view.results.at(-1)!.label, view.results.at(-1)!.ok], [WAIT, true]);
+      }
+      assert.ok(performance.now() - asked > 10_000, "the payment took longer than the usual deadline");
+    } finally {
+      await demo.close();
     }
   });
 
