@@ -291,9 +291,9 @@ describe("simulate: refused configs", () => {
 
   it("prints the flow's status after the call ends: a flow still running is abandoned", async () => {
     const config = flows();
-    // The script answers what the pattern never matches, so the form cannot be filed and the flow stays running.
+    // A pattern the sample answer never matches, so the form cannot be filed and the flow stays running.
     (config.modules.dossier!.settings as unknown as { forms: IntakeForm[] }).forms[0]!.fields[0]!.pattern = "[0-9]+";
-    const out = await simulate("deposit", file({ answers: { issue: "none" } }), config);
+    const out = await simulate("deposit", "pass", config);
     const text = out.join("\n");
     assert.match(text, /^  refused: /m);
     assert.match(text, /^    event flow\.abandoned /m);

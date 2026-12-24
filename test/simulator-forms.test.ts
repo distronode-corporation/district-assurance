@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The flow simulator on intake forms (MOD-4): sample answers within a field's bounds, answers a
-// script file gives, and a stop (exit 3) at a form the simulated caller has no answer for.
+// script file gives, and a note (exit code 0, as ever) on a required field no sample fits.
 import { strict as assert } from "node:assert";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -70,40 +70,69 @@ describe("simulate: sample answers", () => {
 describe("simulate: a form with a field no sample fits", () => {
   const postcode: Field = { key: "postcode", pattern: "[A-Z]\\d[A-Z] ?\\d[A-Z]\\d" };
 
-  it("stops before the step and exits 3, naming the field", async () => {
+  const noteOn = (key: string) => `  note: no sample value fits the required field ${key}; give its answer under answers in a script file`;
+
+  it("runs the step, names the field, and abandons the flow with exit code 0", async () => {
     // A bound only an exponent writes, and one that is a card number, are not answers either.
     for (const field of [postcode, { key: "huge", type: "number", min: 1e21 }, { key: "sixteen_digits", type: "number", min: 4111111111111111 }] as Field[]) {
       const { code, text } = await collect([{ key: "issue" }, field]);
-      assert.equal(code, 3, field.key);
-      assert.match(text, new RegExp(`^step dossier\\.collect field ${field.key} is not simulated: no sample value fits it; give one under answers in a script file$`, "m"));
-      assert.doesNotMatch(text, /intake\.started/, "no part of the step ran");
+      assert.equal(code, 0, field.key);
+      assert.ok(text.split("\n").includes(noteOn(field.key)), field.key);
+      assert.match(text, new RegExp(`caller: answers ${field.key} .*\n {2}decision: normalised: \\{"ok":false,`));
+      assert.match(text, new RegExp(`^  refused: required fields missing: ${field.key}$`, "m"));
       assert.match(text, /^flow: abandoned$/m);
+      assert.doesNotMatch(text, /not simulated/);
     }
   });
 
-  it("runs with the script's answer, and exits 0 whatever becomes of it", async () => {
+  it("still files a form the usual samples file, when only a value at a bound would show the field", async () => {
+    const rooms: Field = { key: "rooms", type: "number", required: false, min: 2 };
+    const { code, text } = await collect([rooms, { ...postcode, showIf: { field: "rooms", equals: 2 } }]);
+    assert.doesNotMatch(text, /note:/);
+    assert.match(text, /caller: answers rooms \(number\)\n {2}decision: normalised: \{"ok":false,/);
+    assert.match(text, /refused: field postcode is not asked/);
+    assert.match(text, /^flow: completed$/m);
+    assert.equal(code, 0);
+    // The script's own answer shows the field, so it is asked, and named.
+    const scripted = await collect([rooms, { ...postcode, showIf: { field: "rooms", equals: 2 } }], { answers: { rooms: "2" } });
+    assert.ok(scripted.text.split("\n").includes(noteOn("postcode")));
+    assert.match(scripted.text, /^flow: abandoned$/m);
+  });
+
+  it("names every such field", async () => {
+    const { code, text } = await collect([postcode, { key: "huge", type: "number", min: 1e21 }]);
+    assert.deepEqual(text.split("\n").filter((line) => line.includes("note:")).slice(0, 2), [noteOn("postcode"), noteOn("huge")]);
+    assert.equal(code, 0);
+  });
+
+  it("runs with the script's answer, and exits 0 whatever becomes of it, a refused one included", async () => {
     const right = await collect([postcode], { answers: { postcode: "K1A 0B1", other: "unused" } });
     assert.deepEqual(answered(right.text), { postcode: "K1A 0B1" });
     assert.match(right.text, /^flow: completed$/m);
     assert.equal(right.code, 0);
     const wrong = await collect([postcode], { answers: { postcode: "ninety" } });
     assert.match(wrong.text, /decision: normalised: \{"ok":false,"reason":"no_match"\}/);
+    assert.doesNotMatch(wrong.text, /note:/, "the script did answer");
     assert.match(wrong.text, /^flow: abandoned$/m);
     assert.equal(wrong.code, 0);
   });
 
   it("goes on when the field is optional, or is not asked on this call", async () => {
     const optional = await collect([{ key: "issue" }, { ...postcode, required: false }]);
+    assert.doesNotMatch(optional.text, /note:/);
     assert.match(optional.text, /decision: normalised: \{"ok":false,"reason":"no_match"\}/);
     assert.match(optional.text, /^flow: completed$/m);
     assert.equal(optional.code, 0);
     const hidden = await collect([{ key: "urgent", type: "yes_no" }, { ...postcode, showIf: { field: "urgent", equals: false } }]);
+    assert.doesNotMatch(hidden.text, /note:/);
     assert.match(hidden.text, /refused: field postcode is not asked/);
     assert.match(hidden.text, /^flow: completed$/m);
     assert.equal(hidden.code, 0);
     // Asked after all when the script answers no.
     const shown = await collect([{ key: "urgent", type: "yes_no" }, { ...postcode, showIf: { field: "urgent", equals: false } }], { answers: { urgent: "no" } });
-    assert.equal(shown.code, 3);
+    assert.ok(shown.text.split("\n").includes(noteOn("postcode")));
+    assert.match(shown.text, /^flow: abandoned$/m);
+    assert.equal(shown.code, 0);
   });
 });
 

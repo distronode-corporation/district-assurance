@@ -188,12 +188,11 @@ go through quietly now refuse with a clear error; each is listed below with what
   waiting sooner.
 - **The simulator can answer more forms.** `district-assurance simulate` answered every number with
   1, every date with the same day and every text with the same words, so a form whose required field
-  asked for more was abandoned, with exit code 0 as if it had been tried. A sample number or date now
-  uses the field's `min` or `max` when it has to. For any field, a script file can give the answer,
-  `{"answers": {"postcode": "K1A 0B1"}}`, and the simulator notes a key that matches no field. A
-  required field with no answer in the script and no sample that fits, such as most with a `pattern`
-  or a number whose bound needs an exponent, stops the run with exit code 3, the code for a step the
-  simulator cannot play. The run names the field.
+  asked for more was never filed, and nothing said which field. A sample number or date now uses the
+  field's `min` or `max` when it has to. For any field, a script file can give the answer,
+  `{"answers": {"postcode": "K1A 0B1"}}`, and the simulator notes a key that matches no field. Where
+  no sample fits a required field, as with most `pattern`s or a bound that needs an exponent, the run
+  now names the field. The flow is then abandoned and the exit code is 0, both as before.
 - **The simulator runs forms with a sensitive field.** `district-assurance simulate` refused them
   for want of a `fieldCipher` adapter, which a config file cannot give. It now uses a fake one, and
   prints that a sensitive answer was taken, never the answer. Your engine still needs its own.

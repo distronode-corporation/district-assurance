@@ -25,7 +25,7 @@ import type { EngineEvent } from "../core/events.ts";
 import type { FlowStep } from "../core/module.ts";
 import type { SpokenFormat } from "../core/policy.ts";
 import { isObject, unknownKeys } from "../core/shape.ts";
-import { isShown, normaliseFieldValue, type FieldValue, type IntakeField, type IntakeForm } from "../file/intake.ts";
+import { isShown, missingRequired, normaliseFieldValue, type FieldValue, type IntakeField, type IntakeForm } from "../file/intake.ts";
 import type { StepUpSettings } from "../gate/step-up.ts";
 import { BUILT_IN_MODULES } from "../modules.ts";
 import type { PaymentOutcome } from "../pay/payment.ts";
@@ -161,43 +161,64 @@ const SPOKEN: Readonly<Record<SpokenFormat, { value: string; right: string; wron
   reference: { value: "AB12CD", right: "alpha bravo one two charlie delta", wrong: "alpha bravo one two charlie echo" },
 };
 const SAMPLE_VALUES: Readonly<Record<string, string>> = { text: "A simulated answer", number: "1", date: "2026-01-01", yes_no: "yes" };
+/** The usual answer for a field: a text answer is cut to the field's `maxLength` (at least one character). */
+function usualValue(field: IntakeField): string {
+  const sample = SAMPLE_VALUES[field.type]!;
+  return field.type === "text" ? sample.slice(0, Math.max(1, field.maxLength ?? sample.length)) : sample;
+}
 /**
- * A sample answer for a field: a text answer cut to the field's `maxLength` (at least one character),
- * or the first of the sample, the smallest and the largest value allowed that a number or date field
- * accepts. Null when the field accepts none of them (a text pattern, most often).
+ * An answer the field accepts: the usual one, or for a number or a date the smallest or the largest
+ * value allowed. Null when the field accepts none of them (a text pattern, most often).
  */
 function sampleValue(field: IntakeField): string | null {
-  const sample = SAMPLE_VALUES[field.type]!;
-  const samples = field.type === "text" ? [sample.slice(0, Math.max(1, field.maxLength ?? sample.length))] : [sample, String(field.min), String(field.max)];
+  const samples = field.type === "text" ? [usualValue(field)] : [usualValue(field), String(field.min), String(field.max)];
   return samples.find((value) => normaliseFieldValue(field, value).ok) ?? null;
 }
 
 interface FormAnswers {
   /** Each field and what the caller answers, in the order asked: a field another one shows comes after it. */
   answers: Array<{ field: IntakeField; raw: string }>;
-  /** The first required field, asked on this call, that the caller has no answer for. */
-  unanswered: string | null;
+  /** The required fields, asked on this call, that neither the script nor a sample answers. */
+  unanswered: string[];
+}
+
+/** The script's own answer for a field, or null. */
+function scriptedAnswer(script: CallerScript, field: IntakeField): string | null {
+  return Object.hasOwn(script.answers, field.key) ? script.answers[field.key]! : null;
 }
 
 /** What the scripted caller answers at each field of a form: the script's own answer, or a sample. */
 function formAnswers(form: IntakeForm, script: CallerScript): FormAnswers {
   const values: Record<string, FieldValue> = {};
   const answers: FormAnswers["answers"] = [];
-  let unanswered: string | null = null;
+  const unanswered: string[] = [];
   const waiting = [...form.fields];
   while (waiting.length > 0) {
     // The fields nothing shows come last: the caller answers them too, and the engine refuses it.
     const next = waiting.findIndex((field) => isShown(form, values, field));
     const field = waiting.splice(Math.max(next, 0), 1)[0]!;
-    const scripted = Object.hasOwn(script.answers, field.key) ? script.answers[field.key]! : null;
-    const answer = scripted ?? sampleValue(field);
-    if (answer === null && next !== -1 && field.required) unanswered ??= field.key;
-    const raw = answer ?? SAMPLE_VALUES[field.type]!;
+    const answer = scriptedAnswer(script, field) ?? sampleValue(field);
+    if (answer === null && next !== -1 && field.required) unanswered.push(field.key);
+    const raw = answer ?? usualValue(field);
     const result = normaliseFieldValue(field, raw);
     if (result.ok && next !== -1) values[field.key] = result.value;
     answers.push({ field, raw });
   }
-  return { answers, unanswered };
+  // A value at a bound can show a required field that no sample fits. If the usual answers, in the
+  // form's order, file the form without it, the caller gives those.
+  const usual = unanswered.length > 0 ? usualAnswers(form, script) : null;
+  return usual === null ? { answers, unanswered } : { answers: usual, unanswered: [] };
+}
+
+/** The usual answers, in the form's order, or null when they do not file the form. */
+function usualAnswers(form: IntakeForm, script: CallerScript): FormAnswers["answers"] | null {
+  const values: Record<string, FieldValue> = {};
+  const answers = form.fields.map((field) => ({ field, raw: scriptedAnswer(script, field) ?? usualValue(field) }));
+  for (const { field, raw } of answers) {
+    const result = normaliseFieldValue(field, raw);
+    if (result.ok && isShown(form, values, field)) values[field.key] = result.value;
+  }
+  return missingRequired(form, values).length === 0 ? answers : null;
 }
 const OUTCOMES: Readonly<Record<CallerScript["payment"], ReadonlyArray<(linkId: string) => PaymentOutcome>>> = {
   paid: [(linkId) => ({ kind: "completed", linkId, paymentStatus: "paid" })],
@@ -373,11 +394,14 @@ const STEP_ACTIONS: Readonly<Record<string, (run: Run, step: FlowStep) => Promis
   async "dossier.collect"(run, step) {
     const { engine } = run.t;
     const form = formOf(run.config, step);
+    const { answers, unanswered } = formAnswers(form, run.script);
+    // The run goes on with the usual sample: the form refuses it, and a flow it holds up is abandoned.
+    for (const key of unanswered) run.line(`  note: no sample value fits the required field ${key}; give its answer under answers in a script file`);
     await act(run, `starts the ${form.formId} form`, async () => {
       await engine.startIntake(run.callId, form.formId);
       return `form ${form.formId} version ${form.version} open`;
     });
-    for (const { field, raw } of formAnswers(form, run.script).answers) {
+    for (const { field, raw } of answers) {
       await act(run, `answers ${field.key} (${field.type})`, async () => {
         const result = await engine.setIntakeField(run.callId, field.key, raw);
         // A sensitive value is not printed, as no event, receipt or log ever holds it.
@@ -444,16 +468,9 @@ const STEP_ACTIONS: Readonly<Record<string, (run: Run, step: FlowStep) => Promis
   },
 };
 
-/**
- * Why the simulator cannot run a step, or null: a step type without a caller, a badge.verify factor
- * outside FACTOR_ORDER, or a form with a required field the caller has no answer for.
- */
-function unsupportedStep(config: FlowConfig, script: CallerScript, step: FlowStep): string | null {
+/** Why the simulator cannot run a step, or null: a step type without a caller, or a badge.verify factor outside FACTOR_ORDER. */
+function unsupportedStep(step: FlowStep): string | null {
   if (!Object.hasOwn(STEP_ACTIONS, step.type)) return `step ${step.type} is not simulated`;
-  if (step.type === "dossier.collect") {
-    const { unanswered } = formAnswers(formOf(config, step), script);
-    return unanswered === null ? null : `step dossier.collect field ${unanswered} is not simulated: no sample value fits it; give one under answers in a script file`;
-  }
   if (step.type !== "badge.verify") return null;
   const factor = (step.factors as string[]).find((kind) => !FACTOR_ORDER.includes(kind));
   return factor === undefined ? null : `step badge.verify factor ${factor} is not simulated`;
@@ -463,7 +480,7 @@ function unsupportedStep(config: FlowConfig, script: CallerScript, step: FlowSte
 export interface Simulation {
   lines: string[];
   status: string;
-  /** 0 when every step ran; 3 when the run stopped at a step the simulator has no caller or no answer for. */
+  /** 0 when every step ran; 3 when the run stopped at a step the simulator has no caller for. */
   exitCode: 0 | 3;
 }
 
@@ -502,9 +519,9 @@ export async function simulate(t: TestEngine, lines: string[], config: FlowConfi
     const step = position.step!;
     const { type, ...fields } = step;
     line(`step ${position.index + 1}/${steps.length}: ${type} ${canonicalJson(fields)}`);
-    // A step type another module adds, or a factor or form the scripted caller cannot answer, has no
+    // A step type another module adds, or a factor the scripted caller cannot answer, has no
     // caller here: the run stops, it never guesses or skips part of the step.
-    const unsupported = unsupportedStep(config, script, step);
+    const unsupported = unsupportedStep(step);
     if (unsupported !== null) {
       line(terminalSafe(unsupported));
       exitCode = 3;
@@ -602,7 +619,7 @@ export function terminalSafe(line: string): string {
 
 /**
  * The command line. Exit codes: 0 the flow ran (whatever its outcome), 1 a refused config, flow or
- * script, 2 bad usage, 3 the run stopped at a step the simulator has no caller or no answer for.
+ * script, 2 bad usage, 3 the run stopped at a step the simulator has no caller for.
  */
 export async function main(args: readonly string[], given: Output): Promise<number> {
   // Every line leaves through here, escaped.

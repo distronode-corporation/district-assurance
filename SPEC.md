@@ -3546,10 +3546,8 @@ is `src/cli/simulate.ts`.
   it completed or failed. Every built-in step type and factor has a scripted caller. A step the
   simulator has no caller for (a type another module adds) prints `step <type> is not simulated`,
   and a `badge.verify` step that lists a factor plug-in prints `step badge.verify factor <kind> is
-  not simulated`. A `dossier.collect` step whose form has a required field, asked on this call, that
-  neither the script nor a sample value answers (see below) prints `step
-  dossier.collect field <key> is not simulated`, with what to add to the script. Each way the call
-  ends there and the run exits 3, never guessing or skipping part of the step.
+  not simulated`; either way the call ends there and the run exits 3, never guessing or skipping
+  part of the step.
 - The caller is made up: one subject on file with a 555 number, an answer for every keypad field
   and every spoken field (a value of the field's format) and a PIN of `minDigits` digits. It acts on
   whatever step the flow is on: at `badge.verify` it keys the account number, then each factor the
@@ -3569,7 +3567,14 @@ is `src/cli/simulate.ts`.
   otherwise. A field that another field shows is answered after that field. A sample text is cut to
   the field's `maxLength`. A sample number or date outside the field's bounds becomes its `min` or
   its `max`. No sample fits a `pattern` the sample text does not match, or a number whose only bounds
-  are written with an exponent (`1e21`), which the form does not take.
+  are written with an exponent (`1e21`), which the form does not take. When such a field is required,
+  asked on this call and not in the script, the step prints `note: no sample value fits the required
+  field <key>`, with what to add to the script. The caller still answers it with the sample, which the
+  form refuses, so the form is not filed. One exception: when the usual samples, in the form's order
+  and without `min` or `max`, file the form without asking that field, the caller gives those.
+- An answer the form refuses, a sample or the script's own, is one more outcome of the flow, like a
+  wrong PIN: the refusal is printed, the caller goes on, the flow is abandoned if the form cannot be
+  filed, and the run exits 0.
 - A script is `{summary, wrongKeypad, wrongPins, carrier, photoId, consent, payment, textCode,
   spoken, callback, door, answers}`: wrong keypad
   answers and wrong PINs before the right ones (0 to 5; after each wrong entry the caller waits out
