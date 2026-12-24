@@ -179,6 +179,9 @@ go through quietly now refuse with a clear error; each is listed below with what
   `invalid_input` when `account` is given and is not text, `null` included, as `applyRefundOutcome`
   already did. It used to answer `{applied: false}`, so a host that sent `null` for a platform
   payment lost the dispute without an error. Leave `account` out for the platform's own events.
+- **The carrier check works on a call saved by an older version.** A call stored before Badge kept
+  its callback state made `checkCarrier` throw a `TypeError`. It now reads such a call as one that
+  asked for no callback, and asks the carrier about the number on file.
 - **Every hard lock is in the ledger and told.** A lock reached by an entry that did not count
   (the call ended, or verification restarted, while it was judged, or its judge threw) is now
   written as `verification.locked` and told to the `Notifier`, naming the counter that entry
