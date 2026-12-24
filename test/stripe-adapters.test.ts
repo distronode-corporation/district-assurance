@@ -577,7 +577,14 @@ describe("the live demo's scripts (e2e.ts) on the fake", () => {
       const next = () => fetch(`${demo.base}/demo/runs/${run.runId}/next`, { method: "POST", headers, body: "{}" });
       for (let i = 0; i < 3; i++) assert.equal((await next()).status, 200);
       const asked = performance.now();
+      const polled = () => fake.seen.filter((s) => s.method === "GET").length;
+      const reads = polled();
       const paying = next();
+      // A read-back that arrives before the step has begun rightly answers without it, so ask only
+      // once the step polls the fake.
+      const deadline = Date.now() + 5000;
+      while (polled() === reads && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+      assert.ok(polled() > reads, "the payment step polled");
       // A page reloaded meanwhile reads the run back: it waits for the step too.
       const readBack = fetch(`${demo.base}/demo/runs/${run.runId}`, { headers });
       setTimeout(() => (fake.sessions.get([...fake.sessions.keys()].at(-1)!)!.paidAfterReads = 1), 10_500);
