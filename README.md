@@ -69,7 +69,9 @@ config with any problem, or one that turns on an outside module, is refused with
 ([SPEC.md](SPEC.md), section 28). Exit codes: 0 the flow ran, whatever its outcome; 1 a refused
 config, flow or script; 2 bad usage; 3 a valid config whose flow reached a step the simulator has
 no scripted caller for (a step an outside module adds, or a `badge.verify` step with a factor
-plug-in): every built-in step type and factor has one. Exit 3 is not
+plug-in; every built-in step type and factor has one) or no answer for (a form with a required field
+no sample value fits, most often one with a `pattern`: a script file gives the answer, for example
+`{"answers": {"postcode": "K1A 0B1"}}`). Exit 3 is not
 a refusal: the run stops at that step, ends the call and prints what it did up to there.
 
 The demo runs `owner-command` first: the owner of a line keys a PIN, on two engines that share one

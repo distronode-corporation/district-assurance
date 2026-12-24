@@ -185,6 +185,12 @@ go through quietly now refuse with a clear error; each is listed below with what
 - **`npm run demo:e2e` waits for you to pay.** Its payment step answered `503 timeout` after 10
   seconds, and so did reading the run back, while the person was still on the Stripe page. The
   demo's server now waits as long as the payment link lives.
+- **The simulator files forms with bounds and patterns.** `district-assurance simulate` answered
+  every number with 1, every date with the same day and every text with the same words, so a form
+  whose required field asked for more was abandoned, with exit code 0 as if it had been tried. A
+  sample now fits the field's `min` and `max`. For a `pattern`, a script file can give the answer,
+  `{"answers": {"postcode": "K1A 0B1"}}`. Without one, a required field no sample fits stops the run
+  with exit code 3, the code for a step the simulator cannot play, and names the field.
 - **Every hard lock is in the ledger and told.** A lock reached by an entry that did not count
   (the call ended, or verification restarted, while it was judged, or its judge threw) is now
   written as `verification.locked` and told to the `Notifier`, naming the counter that entry
