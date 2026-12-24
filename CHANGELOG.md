@@ -191,6 +191,9 @@ go through quietly now refuse with a clear error; each is listed below with what
   sample now fits the field's `min` and `max`. For a `pattern`, a script file can give the answer,
   `{"answers": {"postcode": "K1A 0B1"}}`. Without one, a required field no sample fits stops the run
   with exit code 3, the code for a step the simulator cannot play, and names the field.
+- **The simulator runs forms with a sensitive field.** `district-assurance simulate` refused them
+  for want of a `fieldCipher` adapter, which a config file cannot give. It now uses a fake one, and
+  prints that a sensitive answer was taken, never the answer. Your engine still needs its own.
 - **Every hard lock is in the ledger and told.** A lock reached by an entry that did not count
   (the call ended, or verification restarted, while it was judged, or its judge threw) is now
   written as `verification.locked` and told to the `Notifier`, naming the counter that entry

@@ -107,6 +107,28 @@ describe("simulate: a form with a field no sample fits", () => {
   });
 });
 
+describe("simulate: a form with a sensitive field", () => {
+  it("runs on a fake cipher, files the record, and never prints the value", async () => {
+    const secret = "Penicillin 7731";
+    const { code, text, err } = await collect([{ key: "issue" }, { key: "allergies", sensitive: true }, { key: "code", type: "number", sensitive: true }], { answers: { allergies: secret, code: "90417" } });
+    assert.deepEqual(err, []);
+    assert.match(text, /caller: answers allergies \(text\)\n {2}decision: normalised: \{"ok":true,"sensitive":true\}/);
+    assert.match(text, /caller: answers code \(number\)\n {2}decision: normalised: \{"ok":true,"sensitive":true\}/);
+    assert.match(text, /event intake\.confirmed /);
+    assert.match(text, /^flow: completed$/m);
+    assert.equal(code, 0);
+    for (const value of [secret, "90417", Buffer.from(secret).toString("base64url")]) assert.ok(!text.includes(value), value);
+    assert.deepEqual(answered(text).issue, "A simulated answer", "a plain field still prints");
+  });
+
+  it("says why a sensitive answer is refused, without the answer", async () => {
+    const { code, text } = await collect([{ key: "allergies", sensitive: true, maxLength: 4 }], { answers: { allergies: "Penicillin" } });
+    assert.match(text, /decision: normalised: \{"ok":false,"reason":"too_long"\}/);
+    assert.doesNotMatch(text, /Penicillin/);
+    assert.equal(code, 0);
+  });
+});
+
 describe("hostile: a script's answers", () => {
   it("must be an object of texts", async () => {
     for (const answers of [null, [], ["K1A 0B1"], "K1A 0B1", 7, { postcode: 7 }, { postcode: null }]) {

@@ -30,7 +30,7 @@ import type { StepUpSettings } from "../gate/step-up.ts";
 import { BUILT_IN_MODULES } from "../modules.ts";
 import type { PaymentOutcome } from "../pay/payment.ts";
 import { verifyReceipt } from "../prove/receipt.ts";
-import { FakeAccessController, TEST_KNOWLEDGE_KEY, createTestEngine, testSubject, type TestEngine } from "../testing/index.ts";
+import { FakeAccessController, FakeFieldCipher, TEST_KNOWLEDGE_KEY, createTestEngine, testSubject, type TestEngine } from "../testing/index.ts";
 import type { BadgeSettings } from "../verify/factors.ts";
 import { lockState, lockoutOf } from "../verify/counters.ts";
 import { subjectKeyFor } from "../verify/knowledge.ts";
@@ -380,7 +380,8 @@ const STEP_ACTIONS: Readonly<Record<string, (run: Run, step: FlowStep) => Promis
     for (const { field, raw } of formAnswers(form, run.script).answers) {
       await act(run, `answers ${field.key} (${field.type})`, async () => {
         const result = await engine.setIntakeField(run.callId, field.key, raw);
-        return `normalised: ${canonicalJson(result)}`;
+        // A sensitive value is not printed, as no event, receipt or log ever holds it.
+        return `normalised: ${canonicalJson(result.ok && field.sensitive === true ? { ok: true, sensitive: true } : result)}`;
       });
     }
     await act(run, "confirms the read-back", async () => {
@@ -527,12 +528,13 @@ export async function simulate(t: TestEngine, lines: string[], config: FlowConfi
 
 /**
  * A fresh engine on the fakes, which prints every event to `lines` as it is appended to the ledger.
- * The fake door answers as every access controller named in `controllers` (`door` by default).
+ * The fake door answers as every access controller named in `controllers` (`door` by default), and a
+ * fake field cipher stands in for the host's, so a form with a sensitive field runs.
  */
 export function simulationEngine(lines: string[], controllers: readonly string[] = ["door"]): TestEngine {
   const door = new FakeAccessController();
   const access = Object.fromEntries(controllers.map((name) => [name, door]));
-  const t = createTestEngine({ onEvent: (event: EngineEvent) => lines.push(`    event ${event.name} (${event.actor}) ${canonicalJson(event.detail)}`), adapters: { access } });
+  const t = createTestEngine({ onEvent: (event: EngineEvent) => lines.push(`    event ${event.name} (${event.actor}) ${canonicalJson(event.detail)}`), adapters: { access, fieldCipher: new FakeFieldCipher() } });
   return { ...t, door };
 }
 

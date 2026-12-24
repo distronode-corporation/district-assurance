@@ -3526,8 +3526,8 @@ public origin followed by the request target. A carrier with no key configured r
 caller and prints what happens, so a business sees a flow before a real caller meets it. The source
 is `src/cli/simulate.ts`.
 
-- The engine is `createTestEngine`'s: the fixed clock, sequential ids, the in-memory adapters and a
-  throwaway signing key. No network, no key, no environment.
+- The engine is `createTestEngine`'s: the fixed clock, sequential ids, the in-memory adapters (a fake
+  field cipher among them, for forms with a sensitive field) and a throwaway signing key. No network, no key, no environment.
 - The config is refused, with every problem and exit code 1, when it turns on a module that is not
   built in (`badge`, `dossier`, `paylink`, `trace`, `gate`, `step-up`: an outside module's code is not
   there to run)
@@ -3586,7 +3586,8 @@ Output, one line each: the headings `simulate:`, `script:`, `call:`, `step <n>/<
 <fields>`, `flow: <status>` and `receipt:`; `  caller:` what the caller does, then `  decision:` the
 engine's answer or `  refused:` its refusal; `    event <name> (<actor>) <detail>` for every ledger
 entry, as it is appended. Then the signed receipt as JSON, checked against the engine's key set, or
-`receipt: none`. An intake answer is printed as the form normalised it. Nothing else the caller keys or says is printed (no texted code, sign-in code or transcript either): events carry no values (section 9) and
+`receipt: none`. An intake answer is printed as the form normalised it, or, at a sensitive field, only that it was
+taken. Nothing else the caller keys or says is printed (no texted code, sign-in code or transcript either): events carry no values (section 9) and
 decisions say right or wrong, never the digits. A config and a script file are someone else's
 text, so every line, on standard output and standard error, writes C0 and C1 control characters
 and bidi controls and marks as `\u` escapes (`terminalSafe`): a file can never move the cursor,
