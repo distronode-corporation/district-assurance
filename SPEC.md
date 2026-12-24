@@ -3535,7 +3535,8 @@ caller and prints what happens, so a business sees a flow before a real caller m
 is `src/cli/simulate.ts`.
 
 - The engine is `createTestEngine`'s: the fixed clock, sequential ids, the in-memory adapters (a fake
-  field cipher among them, for forms with a sensitive field) and a throwaway signing key. No network, no key, no environment.
+  field cipher among them, for forms with a sensitive field) and a throwaway signing key. No network,
+  no key, no environment.
 - The config is refused, with every problem and exit code 1, when it turns on a module that is not
   built in (`badge`, `dossier`, `paylink`, `trace`, `gate`, `step-up`: an outside module's code is not
   there to run)
@@ -3559,8 +3560,8 @@ is `src/cli/simulate.ts`.
   <id>`), keying its entered factors again, right, for the rest of the flow. At `dossier.collect` it
   answers every field of the step's form, one that another field shows after that one, with the
   script's answer for the field's key, or a sample value (a text answer cut to the field's
-  `maxLength`; for a number or a date outside its bounds, `min` or `max` itself), and confirms; at `paylink.request` it asks to pay and the provider reports the
-  script's outcomes; at `trace.consent` it answers; at `gate.grant` the fake door, which answers as
+  `maxLength`; for a number or a date outside its bounds, `min` or `max` itself), and confirms; at
+  `paylink.request` it asks to pay and the provider reports the script's outcomes; at `trace.consent` it answers; at `gate.grant` the fake door, which answers as
   every controller the config's Gate targets name, opens or refuses; at `step-up.issue` it keys a
   sign-in code and the website exchanges the token, with the site's audience. A refusal by the engine is printed and the caller goes on. After the
   last step the call ends, abandoning a flow still running, and `flow: <status>` gives the status
@@ -3571,9 +3572,9 @@ is `src/cli/simulate.ts`.
   the wait Badge's `lockout` setting gives for the failures so far, and stops once locked out), the
   carrier's `identityMatch`, the photo ID outcome, the consent answer, and the payment outcome
   (`paid`; `paid_later`, completed unpaid then the asynchronous success; `failed`; `expired`), the
-texted code keyed (`right` or `wrong`), how spoken answers are heard (`right` or `wrong`), the
-callback (`confirmed` or `not_confirmed`), the door (`opens` or `refuses`) and `answers`, an object
-from an intake field's key to the text the caller answers there. A
+  texted code keyed (`right` or `wrong`), how spoken answers are heard (`right` or `wrong`), the
+  callback (`confirmed` or `not_confirmed`), the door (`opens` or `refuses`) and `answers`, an object
+  from an intake field's key to the text the caller answers there. A
   script file is a JSON object with any of these fields, checked field by field; the rest come from
   `pass`. Built in:
 
@@ -3594,9 +3595,9 @@ Output, one line each: the headings `simulate:`, `script:`, `call:`, `step <n>/<
 <fields>`, `flow: <status>` and `receipt:`; `  caller:` what the caller does, then `  decision:` the
 engine's answer or `  refused:` its refusal; `    event <name> (<actor>) <detail>` for every ledger
 entry, as it is appended. Then the signed receipt as JSON, checked against the engine's key set, or
-`receipt: none`. An intake answer is printed as the form normalised it, or, at a sensitive field, only that it was
-taken. Nothing else the caller keys or says is printed (no texted code, sign-in code or transcript either): events carry no values (section 9) and
-decisions say right or wrong, never the digits. A config and a script file are someone else's
+`receipt: none`. An intake answer is printed as the form normalised it, or, at a sensitive field, only
+that it was taken. Nothing else the caller keys or says is printed (no texted code, sign-in code or
+transcript either): events carry no values (section 9) and decisions say right or wrong, never the digits. A config and a script file are someone else's
 text, so every line, on standard output and standard error, writes C0 and C1 control characters
 and bidi controls and marks as `\u` escapes (`terminalSafe`): a file can never move the cursor,
 set the terminal's title or make one result read as another.
