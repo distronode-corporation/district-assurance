@@ -493,6 +493,24 @@ describe("validateConfig: flows", () => {
     ]);
   });
 
+  it("refuses a list of steps with a hole, wherever it is (#241)", () => {
+    const step = { type: "trace.receipt" };
+    const middle: unknown[] = [step];
+    middle[2] = step;
+    const last: unknown[] = [step];
+    last.length = 2;
+    // As many own keys as the length, still a hole.
+    const hidden = Object.assign(hole(), { extra: step });
+    const lists: Record<string, unknown[]> = { only: hole(), middle, last, hidden };
+    for (const [name, steps] of Object.entries(lists)) {
+      const sparse = config((c) => void (c.flows = { [name]: { steps } }));
+      const message = `flows.${name}.steps: must be a list of steps with no holes`;
+      assert.deepEqual(configProblems(sparse, registry()), [{ path: `flows.${name}.steps`, code: "flow.steps_sparse", params: { flow: name }, message }]);
+      assert.throws(() => assertConfig(sparse, registry()), (e: unknown) => e instanceof ConfigError && e.problems[0] === message);
+    }
+    assert.deepEqual(flows({ dense: { steps: [step, step] } }), []);
+  });
+
   it("checks badge.verify: level, factors that are on, reachability and scopes", () => {
     const step = (s: Record<string, unknown>) => flows({ f: { steps: [{ type: "badge.verify", ...s }] } });
     assert.deepEqual(step({ level: 4, factors: "pin", x: 1 }), ["flows.f.steps[0] (badge.verify): x is not a field of this step", "flows.f.steps[0] (badge.verify): level must be 1, 2 or 3", "flows.f.steps[0] (badge.verify): factors must list at least one factor"]);

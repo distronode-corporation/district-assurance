@@ -1060,7 +1060,8 @@ a reused PIN reaches level 2 only with a texted code (`[pin, text_code]`), as a 
   it is written in `call.started` and `flow.started`.
 - A module listed and not `enabled: false` is on; an installed module not listed is off; Trace is
   always on and `enabled: false` on it is a problem.
-- Flow names are lower-case letters, digits and hyphens, at most 64. A flow has at least one step.
+- Flow names are lower-case letters, digits and hyphens, at most 64. A flow has at least one step, and
+  its list of steps has no holes (JSON never makes one; a host's own JavaScript array can).
 
 `validateConfig(config, registry)` never throws and returns every problem, each starting with its
 path (`modules.badge.settings: ...`, `flows.deposit.steps[2] (paylink.request): ...`). It checks
