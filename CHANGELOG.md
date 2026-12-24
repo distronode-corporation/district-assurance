@@ -201,6 +201,9 @@ go through quietly now refuse with a clear error; each is listed below with what
 - **"X as in x-ray" is understood.** After "as in" or "for" ("comme" in French), a two-word name of
   the same letter now confirms it: "x-ray", "double u", "i grec". Such an answer used to be
   unusable, so the caller was asked again.
+- **An older Node.js is told which version is needed.** On one without `crypto.argon2` (before
+  24.7), loading the package failed with "does not provide an export named 'argon2'". It now fails
+  with "district-assurance needs Node.js 24.19 or later" and the version running.
 - **Every hard lock is in the ledger and told.** A lock reached by an entry that did not count
   (the call ended, or verification restarted, while it was judged, or its judge threw) is now
   written as `verification.locked` and told to the `Notifier`, naming the counter that entry

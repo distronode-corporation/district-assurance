@@ -11,7 +11,7 @@
 // record. Without the knowledge key a record is useless, as before; with it, each guess also costs
 // an Argon2id run. A record of the earlier format, the bare 64-hex HMAC, still verifies, and the
 // PIN factor replaces it with an Argon2id record on the next match.
-import { argon2, argon2Sync, randomBytes, timingSafeEqual } from "node:crypto";
+import nodeCrypto, { randomBytes, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 
 import { hexDigestsEqual } from "../core/hash.ts";
@@ -33,6 +33,10 @@ const LEGACY = /^[0-9a-f]{64}$/;
 // The salt of the stand-in run for a record that is missing, refused or of the earlier format.
 const STAND_IN_SALT = Buffer.alloc(SALT_BYTES);
 
+// Taken off the module, not imported by name: on an older Node.js an import by name fails before
+// any line of this package runs, with an error that never says which version is needed.
+const { argon2, argon2Sync } = nodeCrypto;
+if (typeof argon2 !== "function") throw new Error(`district-assurance needs Node.js 24.19 or later (crypto.argon2, for PIN records), and this is ${process.version}`);
 const argon2Async = promisify(argon2);
 
 type OnFile = { kind: "argon2id"; salt: Buffer; tag: Buffer } | { kind: "legacy"; digest: string } | { kind: "none" };

@@ -119,7 +119,8 @@ from a webhook, so there is nothing to forward and no `stripe listen` to run.
 npm install district-assurance
 ```
 
-Node.js 24.19 or later. The package has four entry points: `district-assurance` (the engine),
+Node.js 24.19 or later; one too old to have what the engine needs is told so by name when it loads the
+package. The package has four entry points: `district-assurance` (the engine),
 `district-assurance/testing` (fakes and test helpers), `district-assurance/stripe` and
 `district-assurance/carrier` (described under [Using the engine](#using-the-engine)), plus the
 JSON schema for FlowConfig, `district-assurance/schema/flow-config.v1.json`. It also installs the
