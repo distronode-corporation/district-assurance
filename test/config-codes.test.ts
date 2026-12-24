@@ -86,6 +86,7 @@ const PINNED: readonly string[] = [
   "config.lone_surrogate",
   "config.modules",
   "config.no_ledger_module",
+  "config.no_registry",
   "config.not_an_object",
   "config.not_plain_json",
   "config.revision",

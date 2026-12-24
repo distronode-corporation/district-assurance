@@ -242,6 +242,8 @@ Before you put it anywhere public:
   needs a Stripe test secret key (`sk_test_`), and that key never goes on a public host, where
   every visitor would be spending it. It always binds `127.0.0.1` (`HOST` and `PUBLIC_ORIGINS` do
   not apply), and the image runs `npm run ui`, which needs no key (#209).
+  Its server gives a request 20 minutes, not the usual 10 seconds, since the payment step waits for a
+  person to pay. That is the server's limit only: a browser may stop waiting sooner.
 
 ## Persistent stores (SQLite)
 

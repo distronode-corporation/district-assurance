@@ -440,7 +440,8 @@ transcript per field in the policy's `spoken.fields`: `submitFactor(callId, "spo
   `zéro` to `neuf`), letter names (`kay`, `zed`, `double u`; `ka`, `zède`, `double vé`, `i grec`),
   the NATO alphabet in both, and the traditional French alphabet in French (`Anatole` to `Zoé`).
   `as in` or `for` (English), `comme` or `comme dans` (French) after a letter must be followed by
-  a word starting with that letter, which confirms it. Any other word, `oh` in a digit's place,
+  a word starting with that letter, or by a two-word name of it (`x ray`, `double u`, `i grec`),
+  which confirms it. Any other word, `oh` in a digit's place,
   number words such as `ninety`, or a result not of the format is `unusable`. Nothing is guessed.
 - Formats, as normalised: `ca_postal_code` letter, digit, letter, digit, letter, digit, without
   D, F, I, O, Q, U, and without W or Z first (`K1A0B1`); `us_zip_code` five digits (ZIP+4 is
@@ -1063,7 +1064,14 @@ a reused PIN reaches level 2 only with a texted code (`[pin, text_code]`), as a 
 - Flow names are lower-case letters, digits and hyphens, at most 64. A flow has at least one step.
 
 `validateConfig(config, registry)` never throws and returns every problem, each starting with its
-path (`modules.badge.settings: ...`, `flows.deposit.steps[2] (paylink.request): ...`). It checks
+path (`modules.badge.settings: ...`, `flows.deposit.steps[2] (paylink.request): ...`). The registry
+says which modules are installed and which adapters the engine has: `engine.registry` on a running
+engine, or, where none runs (a dashboard that saves configs), `new ModuleRegistry({modules, adapters,
+capabilities})` with `builtInModules()` and any outside module, the names of the adapters the engine
+will have, and what those adapters declare by name (the payments adapter's own `capabilities`, and
+`{controllers}`, the door controllers' names, for `access`). An adapter it does not name is reported
+as missing by each module that needs it. Without a registry the one problem is `config.no_registry`.
+It checks
 unknown fields at every level, the policy's shape and then its rules against the installed
 factors, every module's switch and settings, every adapter an enabled module's settings need,
 every step's module (installed and on) and the step itself, and, walking each flow in order, that
@@ -2341,7 +2349,8 @@ after `warning_closed` would block refunds again): by the provider's time (`occu
 event `created`) when both carry one and they differ, otherwise by the status's stage in a
 dispute's life (`warning_needs_response`, `warning_under_review`, `warning_closed`,
 `needs_response`, `under_review`, then `won` or `lost`). An `occurredAt` that is not a time is
-`invalid_input`.
+`invalid_input`, and so is an `account` that is given and is not text (`null` included), as in a
+refund update: leave it out for the platform's own event.
 
 Refunds and disputes work after the flow and the call ended. They never change a payment's
 `status`, the flow, or the receipt already issued. `PaymentLinks.refund` is optional: refunds and
@@ -3525,8 +3534,9 @@ public origin followed by the request target. A carrier with no key configured r
 caller and prints what happens, so a business sees a flow before a real caller meets it. The source
 is `src/cli/simulate.ts`.
 
-- The engine is `createTestEngine`'s: the fixed clock, sequential ids, the in-memory adapters and a
-  throwaway signing key. No network, no key, no environment.
+- The engine is `createTestEngine`'s: the fixed clock, sequential ids, the in-memory adapters (a fake
+  field cipher among them, for forms with a sensitive field) and a throwaway signing key. No network,
+  no key, no environment.
 - The config is refused, with every problem and exit code 1, when it turns on a module that is not
   built in (`badge`, `dossier`, `paylink`, `trace`, `gate`, `step-up`: an outside module's code is not
   there to run)
@@ -3546,21 +3556,36 @@ is `src/cli/simulate.ts`.
   back once it has keyed: that call ends, whoever answers on the number on file keys the
   confirmation or not, and the caller goes on on the callback call (`call: the callback call
   <id>`), keying its entered factors again, right, for the rest of the flow. At `dossier.collect` it
-  answers every field of the step's form with a sample value (a text answer cut to the field's
-  `maxLength`) and confirms; at `paylink.request` it asks to pay and the provider reports the
-  script's outcomes; at `trace.consent` it answers; at `gate.grant` the fake door, which answers as
-  every controller the config's Gate targets name, opens or refuses; at `step-up.issue` it keys a
-  sign-in code and the website exchanges the token, with the site's audience. A refusal by the engine is printed and the caller goes on. After the
-  last step the call ends, abandoning a flow still running, and `flow: <status>` gives the status
-  once the call has ended.
+  answers every field of the step's form, then confirms the read-back (see the next point). At
+  `paylink.request` it asks to pay, and the provider reports the script's outcomes. At
+  `trace.consent` it answers. At `gate.grant` the fake door, which answers as every controller the
+  config's Gate targets name, opens or refuses. At `step-up.issue` it keys a sign-in code, and the
+  website exchanges the token, with the site's audience. A refusal by the engine is printed and the
+  caller goes on. After the last step the call ends, abandoning a flow still running, and
+  `flow: <status>` gives the status once the call has ended.
+- An intake field gets the script's answer for its key, if there is one, and a sample value
+  otherwise. A field that another field shows is answered after that field. A sample text is cut to
+  the field's `maxLength`. A sample number or date outside the field's bounds becomes its `min` or
+  its `max`. No sample fits a `pattern` the sample text does not match, or a number whose only bounds
+  are written with an exponent (`1e21`), which the form does not take. When such a field is required,
+  asked on this call and not in the script, the step prints `note: no sample value fits the required
+  field <key>`, with what to add to the script. The caller still answers it with the sample, which the
+  form refuses, so the form is not filed. One exception: when the usual samples, in the form's order
+  and without `min` or `max`, file the form without asking that field, the caller gives those.
+- An answer the form refuses, a sample or the script's own, is one more outcome of the flow, like a
+  wrong PIN: the refusal is printed, the caller goes on, the flow is abandoned if the form cannot be
+  filed, and the run exits 0.
 - A script is `{summary, wrongKeypad, wrongPins, carrier, photoId, consent, payment, textCode,
-  spoken, callback, door}`: wrong keypad
+  spoken, callback, door, answers}`: wrong keypad
   answers and wrong PINs before the right ones (0 to 5; after each wrong entry the caller waits out
   the wait Badge's `lockout` setting gives for the failures so far, and stops once locked out), the
   carrier's `identityMatch`, the photo ID outcome, the consent answer, and the payment outcome
   (`paid`; `paid_later`, completed unpaid then the asynchronous success; `failed`; `expired`), the
-texted code keyed (`right` or `wrong`), how spoken answers are heard (`right` or `wrong`), the
-callback (`confirmed` or `not_confirmed`) and the door (`opens` or `refuses`). A
+  texted code keyed (`right` or `wrong`), how spoken answers are heard (`right` or `wrong`), the
+  callback (`confirmed` or `not_confirmed`), the door (`opens` or `refuses`) and `answers`, an object
+  from an intake field's key to the text the caller answers there. A key that matches no field of the
+  flow's forms prints `note: answers.<key> matches no field of this flow's forms`, never its answer,
+  and the flow runs. A
   script file is a JSON object with any of these fields, checked field by field; the rest come from
   `pass`. Built in:
 
@@ -3577,12 +3602,13 @@ callback (`confirmed` or `not_confirmed`) and the door (`opens` or `refuses`). A
 | `callback-not-confirmed` | as `pass`, the callback answered without the confirmation |
 | `door-refused` | as `pass`, the door's controller refuses the unlock |
 
-Output, one line each: the headings `simulate:`, `script:`, `call:`, `step <n>/<count>: <type>
+Output, one line each: the headings `simulate:`, `script:`, `note:`, `call:`, `step <n>/<count>: <type>
 <fields>`, `flow: <status>` and `receipt:`; `  caller:` what the caller does, then `  decision:` the
 engine's answer or `  refused:` its refusal; `    event <name> (<actor>) <detail>` for every ledger
 entry, as it is appended. Then the signed receipt as JSON, checked against the engine's key set, or
-`receipt: none`. Nothing the caller keys or says is printed (no texted code, sign-in code or transcript either): events carry no values (section 9) and
-decisions say right or wrong, never the digits. A config and a script file are someone else's
+`receipt: none`. An intake answer is printed as the form normalised it, or, at a sensitive field, only
+that it was taken. Nothing else the caller keys or says is printed (no texted code, sign-in code or
+transcript either): events carry no values (section 9) and decisions say right or wrong, never the digits. A config and a script file are someone else's
 text, so every line, on standard output and standard error, writes C0 and C1 control characters
 and bidi controls and marks as `\u` escapes (`terminalSafe`): a file can never move the cursor,
 set the terminal's title or make one result read as another.

@@ -175,6 +175,37 @@ go through quietly now refuse with a clear error; each is listed below with what
 
 ### Fixed
 
+- **A dispute outcome with a malformed account is refused.** `applyDisputeOutcome` now throws
+  `invalid_input` when `account` is given and is not text, `null` included, as `applyRefundOutcome`
+  already did. It used to answer `{applied: false}`, so a host that sent `null` for a platform
+  payment lost the dispute without an error. Leave `account` out for the platform's own events.
+- **The carrier check works on a call saved by an older version.** A call stored before Badge kept
+  its callback state made `checkCarrier` throw a `TypeError`. It now reads such a call as one that
+  asked for no callback, and asks the carrier about the number on file.
+- **The server of `npm run demo:e2e` waits for you to pay.** Its payment step answered `503 timeout`
+  after 10 seconds, and so did reading the run back, while the person was still on the Stripe page.
+  The server now gives a request 20 minutes, longer than the payment link lives. A browser may stop
+  waiting sooner.
+- **The simulator can answer more forms.** `district-assurance simulate` answered every number with
+  1, every date with the same day and every text with the same words, so a form whose required field
+  asked for more was never filed, and nothing said which field. A sample number or date now uses the
+  field's `min` or `max` when it has to. For any field, a script file can give the answer,
+  `{"answers": {"postcode": "K1A 0B1"}}`, and the simulator notes a key that matches no field. Where
+  no sample fits a required field, as with most `pattern`s or a bound that needs an exponent, the run
+  now names the field. The flow is then abandoned and the exit code is 0, both as before.
+- **The simulator runs forms with a sensitive field.** `district-assurance simulate` refused them
+  for want of a `fieldCipher` adapter, which a config file cannot give. It now uses a fake one, and
+  prints that a sensitive answer was taken, never the answer. Your engine still needs its own.
+- **`validateConfig` without a registry answers a problem, not a crash.** It threw a `TypeError`,
+  though it promises never to throw. It and `configProblems` now report `config.no_registry`. The
+  README shows how to build a registry where no engine runs, for example in the service that saves
+  configs.
+- **"X as in x-ray" is understood.** After "as in" or "for" ("comme" in French), a two-word name of
+  the same letter now confirms it: "x-ray", "double u", "i grec". Such an answer used to be
+  unusable, so the caller was asked again.
+- **An older Node.js is told which version is needed.** On one without `crypto.argon2` (before
+  24.7), loading the package failed with "does not provide an export named 'argon2'". It now fails
+  with "district-assurance needs Node.js 24.19 or later" and the version running.
 - **Every hard lock is in the ledger and told.** A lock reached by an entry that did not count
   (the call ended, or verification restarted, while it was judged, or its judge threw) is now
   written as `verification.locked` and told to the `Notifier`, naming the counter that entry

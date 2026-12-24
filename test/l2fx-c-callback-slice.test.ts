@@ -7,7 +7,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 
-import { ACCOUNT, PIN, setup, testConfig } from "./helpers.ts";
+import { ACCOUNT, DOB, PHONE_ON_FILE, PIN, rejects, setup, testConfig } from "./helpers.ts";
 import type { TestEngine } from "../src/testing/index.ts";
 
 /** Takes the Badge slice's `callback` off a stored call, as a record saved before the field existed. */
@@ -37,6 +37,30 @@ describe("T7: a stored Badge slice without callback", () => {
     await dropCallback(t, callId);
     await t.engine.beginVerification(callId, { accountNumber: "99999990" });
     assert.equal((await callbackOf(t, callId))?.status, "none");
+  });
+});
+
+describe("T7: checkCarrier on a stored Badge slice without callback", () => {
+  it("asks about the number on file, as on a call that asked for no callback", async () => {
+    for (const drop of [false, true]) {
+      const t = setup();
+      t.carrier.set(PHONE_ON_FILE, { identityMatch: "match" });
+      const { callId } = await t.engine.startCall();
+      await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
+      assert.equal((await t.engine.submitKeypad(callId, { dob: DOB })).matched, true);
+      if (drop) await dropCallback(t, callId);
+      assert.deepEqual(await t.engine.checkCarrier(callId), { textCodeTrusted: true });
+      assert.deepEqual(t.carrier.checked, [PHONE_ON_FILE]);
+      assert.equal((await t.engine.finishVerification(callId)).level, 2);
+    }
+  });
+
+  it("still refuses one whose keypad checks have not matched", async () => {
+    const t = setup();
+    const { callId } = await t.engine.startCall();
+    await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
+    await dropCallback(t, callId);
+    await assert.rejects(t.engine.checkCarrier(callId), rejects("precondition_failed", /have not matched/));
   });
 });
 

@@ -72,6 +72,11 @@ no scripted caller for (a step an outside module adds, or a `badge.verify` step 
 plug-in): every built-in step type and factor has one. Exit 3 is not
 a refusal: the run stops at that step, ends the call and prints what it did up to there.
 
+The simulated caller gives each intake field a sample value. Where no sample fits a required field,
+as with most `pattern`s, the run names the field, the form is not filed, and the flow ends abandoned
+with exit code 0. Give the answer in a script file, for example
+`{"answers": {"postcode": "K1A 0B1"}}`.
+
 The demo runs `owner-command` first: the owner of a line keys a PIN, on two engines that share one
 session store as two processes of a host would; one wrong PIN, then the right one, and a grant for
 owner commands only. Then `deposit`: a made-up caller is verified to level 2 by keypad and a
@@ -117,7 +122,8 @@ from a webhook, so there is nothing to forward and no `stripe listen` to run.
 npm install district-assurance
 ```
 
-Node.js 24.19 or later. The package has four entry points: `district-assurance` (the engine),
+Node.js 24.19 or later. On a version without `crypto.argon2` (before 24.7), loading the package fails
+with an error that names the version it needs. The package has four entry points: `district-assurance` (the engine),
 `district-assurance/testing` (fakes and test helpers), `district-assurance/stripe` and
 `district-assurance/carrier` (described under [Using the engine](#using-the-engine)), plus the
 JSON schema for FlowConfig, `district-assurance/schema/flow-config.v1.json`. It also installs the
@@ -267,6 +273,21 @@ only the current step's work, and none once the flow has ended. Money movement, 
 access can never go below level 2, whatever a scope is called, and level 2 always needs a factor
 that is not something the caller knows. Pay by link is level 2 by default. There is no
 configuration UI: config and API come first.
+
+The registry says which modules and adapters the engine has. On a running engine it is
+`engine.registry`. Where none runs, such as the service that saves configs, build one with the names
+of the adapters your engine will have; one you leave out is reported as missing:
+
+```ts
+import { ModuleRegistry, builtInModules, validateConfig } from "district-assurance";
+
+const registry = new ModuleRegistry({
+  modules: builtInModules(), // and any outside module of yours
+  adapters: ["ledger", "sessions", "counters", "records", "carrier", "identity", "messages", "payments", "signer", "access", "accessSigner"],
+  capabilities: { payments: payments.capabilities, access: { controllers: ["lobby"] } }, // what those adapters declare
+});
+const problems = validateConfig(config, registry); // [] when the config can be saved
+```
 
 This config turns Gate on, so the engine needs Gate's adapters: its door controllers (`access`)
 and its grant signer (`accessSigner`), as in "Using the engine" below. The validator refuses the
