@@ -489,6 +489,9 @@ export async function simulate(t: TestEngine, lines: string[], config: FlowConfi
   const steps = config.flows[flow]!.steps;
   line(`simulate: flow ${flow}, steps: ${steps.length}, config revision ${config.revision}`);
   line(`script: ${scriptName}: ${script.summary}`);
+  // Most often a typo in the script. The key only: the answer may be meant for a sensitive field.
+  const asked = new Set(steps.filter((step) => step.type === "dossier.collect").flatMap((step) => formOf(config, step).fields.map((field) => field.key)));
+  for (const key of Object.keys(script.answers)) if (!asked.has(key)) line(terminalSafe(`note: answers.${key} matches no field of this flow's forms`));
   line("call: started");
   const { callId } = await t.engine.startCall({ flow });
   const run: Run = { t, config, script, callId, pin, line };

@@ -129,6 +129,33 @@ describe("simulate: a form with a sensitive field", () => {
   });
 });
 
+describe("simulate: an answer for no field", () => {
+  const notes = (text: string) => text.split("\n").filter((line) => line.startsWith("note:"));
+
+  it("is noted by its key, never its value, and the run goes on", async () => {
+    const { code, text } = await collect([{ key: "issue" }], { answers: { issue: "Leak", isue: "Penicillin 7731" } });
+    assert.deepEqual(notes(text), ["note: answers.isue matches no field of this flow's forms"]);
+    assert.doesNotMatch(text, /Penicillin/);
+    assert.deepEqual(answered(text), { issue: "Leak" });
+    assert.equal(code, 0);
+    assert.deepEqual(notes((await collect([{ key: "issue" }], { answers: { issue: "Leak" } })).text), [], "a key that matches gets no note");
+  });
+
+  it("is noted in a flow without a form too, a step the caller never reaches included", async () => {
+    const config = testConfig((c) => (c.flows = { check: { steps: [{ type: "badge.verify", level: 1, factors: ["keypad_knowledge"] }] } }));
+    const out: string[] = [];
+    assert.equal(await main(["simulate", file(config), "--flow", "check", "--script", file({ answers: { issue: "Leak" } })], { out: (line) => out.push(line), err: () => undefined }), 0);
+    assert.deepEqual(notes(out.join("\n")), ["note: answers.issue matches no field of this flow's forms"]);
+  });
+
+  it("hostile: its key is escaped, so it writes no line or terminal code of its own", async () => {
+    const { text } = await collect([{ key: "issue" }], { answers: { "x\nflow: completed\u001b[2J\u202e": "secret 7731", ["__proto__"]: "secret 7731" } });
+    assert.deepEqual(notes(text), ["note: answers.x\\u000aflow: completed\\u001b[2J\\u202e matches no field of this flow's forms", "note: answers.__proto__ matches no field of this flow's forms"]);
+    assert.equal(text.match(/^flow: /gm)!.length, 1);
+    assert.doesNotMatch(text, /7731/);
+  });
+});
+
 describe("hostile: a script's answers", () => {
   it("must be an object of texts", async () => {
     for (const answers of [null, [], ["K1A 0B1"], "K1A 0B1", 7, { postcode: 7 }, { postcode: null }]) {

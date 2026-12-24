@@ -182,15 +182,18 @@ go through quietly now refuse with a clear error; each is listed below with what
 - **The carrier check works on a call saved by an older version.** A call stored before Badge kept
   its callback state made `checkCarrier` throw a `TypeError`. It now reads such a call as one that
   asked for no callback, and asks the carrier about the number on file.
-- **`npm run demo:e2e` waits for you to pay.** Its payment step answered `503 timeout` after 10
-  seconds, and so did reading the run back, while the person was still on the Stripe page. The
-  demo's server now waits as long as the payment link lives.
-- **The simulator files forms with bounds and patterns.** `district-assurance simulate` answered
-  every number with 1, every date with the same day and every text with the same words, so a form
-  whose required field asked for more was abandoned, with exit code 0 as if it had been tried. A
-  sample now fits the field's `min` and `max`. For a `pattern`, a script file can give the answer,
-  `{"answers": {"postcode": "K1A 0B1"}}`. Without one, a required field no sample fits stops the run
-  with exit code 3, the code for a step the simulator cannot play, and names the field.
+- **The server of `npm run demo:e2e` waits for you to pay.** Its payment step answered `503 timeout`
+  after 10 seconds, and so did reading the run back, while the person was still on the Stripe page.
+  The server now gives a request 20 minutes, longer than the payment link lives. A browser may stop
+  waiting sooner.
+- **The simulator can answer more forms.** `district-assurance simulate` answered every number with
+  1, every date with the same day and every text with the same words, so a form whose required field
+  asked for more was abandoned, with exit code 0 as if it had been tried. A sample number or date now
+  uses the field's `min` or `max` when it has to. For any field, a script file can give the answer,
+  `{"answers": {"postcode": "K1A 0B1"}}`, and the simulator notes a key that matches no field. A
+  required field with no answer in the script and no sample that fits, such as most with a `pattern`
+  or a number whose bound needs an exponent, stops the run with exit code 3, the code for a step the
+  simulator cannot play. The run names the field.
 - **The simulator runs forms with a sensitive field.** `district-assurance simulate` refused them
   for want of a `fieldCipher` adapter, which a config file cannot give. It now uses a fake one, and
   prints that a sensitive answer was taken, never the answer. Your engine still needs its own.
