@@ -2341,7 +2341,8 @@ after `warning_closed` would block refunds again): by the provider's time (`occu
 event `created`) when both carry one and they differ, otherwise by the status's stage in a
 dispute's life (`warning_needs_response`, `warning_under_review`, `warning_closed`,
 `needs_response`, `under_review`, then `won` or `lost`). An `occurredAt` that is not a time is
-`invalid_input`.
+`invalid_input`, and so is an `account` that is given and is not text (`null` included), as in a
+refund update: leave it out for the platform's own event.
 
 Refunds and disputes work after the flow and the call ended. They never change a payment's
 `status`, the flow, or the receipt already issued. `PaymentLinks.refund` is optional: refunds and

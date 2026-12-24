@@ -175,6 +175,10 @@ go through quietly now refuse with a clear error; each is listed below with what
 
 ### Fixed
 
+- **A dispute outcome with a malformed account is refused.** `applyDisputeOutcome` now throws
+  `invalid_input` when `account` is given and is not text, `null` included, as `applyRefundOutcome`
+  already did. It used to answer `{applied: false}`, so a host that sent `null` for a platform
+  payment lost the dispute without an error. Leave `account` out for the platform's own events.
 - **Every hard lock is in the ledger and told.** A lock reached by an entry that did not count
   (the call ended, or verification restarted, while it was judged, or its judge threw) is now
   written as `verification.locked` and told to the `Notifier`, naming the counter that entry

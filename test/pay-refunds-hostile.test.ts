@@ -44,6 +44,25 @@ describe("hostile #116: disputes", () => {
     assert.equal((await t.engine.refundPayment({ sequence: 1, callId, paymentId, reason: "requested_by_customer", amountMinor: 100 })).status, "succeeded");
   });
 
+  it("refuses a dispute outcome whose account is not text, as a refund update does, bound or not", async () => {
+    const t = setup();
+    const { callId, paymentId } = await paidCall(t);
+    const entries = (await t.ledger.list()).length;
+    const refund = { providerRef: "re_1", status: "succeeded" as const, amountMinor: 100, currency: "cad" };
+    for (const account of [null, 42, true, {}, ["acct_1"]]) {
+      for (const paymentIntentId of ["pi_1", "pi_unknown", null]) {
+        const label = JSON.stringify({ account, paymentIntentId });
+        await assert.rejects(t.engine.applyDisputeOutcome({ ...base, paymentIntentId, account } as never), rejects("invalid_input", /an account/), label);
+        await assert.rejects(t.engine.applyRefundOutcome({ ...refund, paymentIntentId, account } as never), rejects("invalid_input", /an account/), label);
+      }
+    }
+    assert.equal((await t.ledger.list()).length, entries, "nothing ledgered");
+    // A connected account's own event is still acknowledged, and one with no account still blocks refunds.
+    assert.deepEqual(await t.engine.applyDisputeOutcome({ ...base, account: "acct_1" }), { applied: false });
+    assert.deepEqual(await t.engine.applyDisputeOutcome({ ...base, account: undefined } as never), { applied: true, callId, status: "needs_response" });
+    await assert.rejects(t.engine.refundPayment({ sequence: 1, callId, paymentId, reason: "requested_by_customer" }), rejects("precondition_failed", /disputed/));
+  });
+
   it("a dispute for the same payment intent in another workspace stays in its own", async () => {
     const t = setup();
     await paidCall(t);
