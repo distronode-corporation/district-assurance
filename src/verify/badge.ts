@@ -1185,7 +1185,9 @@ export async function checkCarrier(rt: EngineRuntime, callId: string): Promise<{
   if (!canApply(before.state, { type: "factor_recorded", factor: { kind: "carrier_identity_match", passed: false, at: rt.now() } })) {
     throw new EngineError("invalid_transition", `the carrier is checked while verifying, not while ${before.state.phase}`);
   }
-  const { epoch, callback } = before.modules[BADGE] as unknown as BadgeSlice;
+  const slice = before.modules[BADGE] as unknown as BadgeSlice;
+  const { epoch } = slice;
+  const callback = callbackOf(slice);
   // On a callback call, the line the dial rang, which the business may have changed since the
   // subject was copied: never another line's evidence beside possession of this one.
   if (callback.status === "dialing") throw new EngineError("precondition_failed", "the carrier is checked on a callback call once it is dialed");
