@@ -197,9 +197,9 @@ go through quietly now refuse with a clear error; each is listed below with what
   for want of a `fieldCipher` adapter, which a config file cannot give. It now uses a fake one, and
   prints that a sensitive answer was taken, never the answer. Your engine still needs its own.
 - **`validateConfig` without a registry answers a problem, not a crash.** It threw a `TypeError`,
-  though it promises never to throw. It and `configProblems` now report `config.no_registry`. The
-  README shows how to build a registry where no engine runs, for example in the service that saves
-  configs.
+  though it promises never to throw. It now returns one sentence that says so, and `configProblems`
+  gives the same problem with the code `config.no_registry`. The README shows how to build a registry
+  where no engine runs, for example in the service that saves configs.
 - **"X as in x-ray" is understood.** After "as in" or "for" ("comme" in French), a two-word name of
   the same letter now confirms it: "x-ray", "double u", "i grec". Such an answer used to be
   unusable, so the caller was asked again.
