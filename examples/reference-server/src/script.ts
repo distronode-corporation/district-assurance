@@ -75,7 +75,7 @@ export interface CreatedLink {
  */
 export interface DemoStores {
   records: RecordStore & { putSubject(workspaceId: string, subject: SubjectRecord): void };
-  ledger: AuditLedger & { list(): Promise<AuditEntry[]> };
+  ledger: AuditLedger & { listCall(callId: string, limit: number): Promise<AuditEntry[]> };
 }
 
 /** What `npm run demo:e2e` changes in the world; the fake demo and the UI pass nothing, unless `STORE_DIR` is set. */

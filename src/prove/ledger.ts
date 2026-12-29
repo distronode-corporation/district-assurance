@@ -108,6 +108,8 @@ export function verifyChain(entries: readonly AuditEntry[], from: { seq: number;
 export class MemoryAuditLedger implements AuditLedger {
   readonly #entries: AuditEntry[] = [];
   readonly #byEventId = new Map<string, AuditEntry>();
+  /** Entries by call, so a bounded call view never scans unrelated history. */
+  readonly #byCall = new Map<string, AuditEntry[]>();
   /** The eventIds of pruned entries: an id the ledger once appended stays spent, its entry gone. */
   readonly #prunedEventIds = new Set<string>();
   #base: { seq: number; hash: string } | null = null;
@@ -124,6 +126,11 @@ export class MemoryAuditLedger implements AuditLedger {
     const entry = chainEntry(input, prev.seq + 1, prev.hash);
     this.#entries.push(entry);
     if (input.eventId !== undefined) this.#byEventId.set(input.eventId, entry);
+    if (input.callId !== null) {
+      const call = this.#byCall.get(input.callId) ?? [];
+      call.push(entry);
+      this.#byCall.set(input.callId, call);
+    }
     return structuredClone(entry);
   }
 
@@ -137,6 +144,12 @@ export class MemoryAuditLedger implements AuditLedger {
   async list(fromSeq = 1, limit?: number): Promise<AuditEntry[]> {
     if (limit !== undefined && !(Number.isSafeInteger(limit) && limit >= 1)) throw new TypeError("MemoryAuditLedger.list: limit must be an integer of 1 or more");
     return structuredClone(this.#entries.filter((e) => e.seq >= fromSeq).slice(0, limit));
+  }
+
+  /** At most `limit` entries for one call, without walking entries belonging to other calls. */
+  async listCall(callId: string, limit: number): Promise<AuditEntry[]> {
+    if (!(Number.isSafeInteger(limit) && limit >= 1)) throw new TypeError("MemoryAuditLedger.listCall: limit must be an integer of 1 or more");
+    return structuredClone((this.#byCall.get(callId) ?? []).slice(0, limit));
   }
 
   async base(): Promise<{ seq: number; hash: string } | null> {
@@ -165,11 +178,18 @@ export class MemoryAuditLedger implements AuditLedger {
     // The pruned entries' event ids stay spent, their entries gone: a replay must not write a
     // second entry for an id the ledger once appended, and cannot return the first, which no
     // longer exists. A durable store keeps the id (a tombstone row or the like), never frees it.
+    const removedCalls = new Set<string>();
     for (const removed of this.#entries.splice(0, at + 1)) {
       if (removed.eventId !== undefined) {
         this.#byEventId.delete(removed.eventId);
         this.#prunedEventIds.add(removed.eventId);
       }
+      if (removed.callId !== null) removedCalls.add(removed.callId);
+    }
+    for (const callId of removedCalls) {
+      const kept = (this.#byCall.get(callId) ?? []).filter((entry) => entry.seq > checkpoint.seq);
+      if (kept.length === 0) this.#byCall.delete(callId);
+      else this.#byCall.set(callId, kept);
     }
     this.#base = { seq: checkpoint.seq, hash: checkpoint.hash };
   }

@@ -8,12 +8,12 @@
 //
 // Each run is the visitor's who started it (#205): starting one answers, once, a run key, and the
 // run is read or stepped only with that key, so knowing a run's id is not enough. Only the key's
-// hash is kept. Each visitor (the caller the rate limit counts) holds a few runs at most, beside
-// the shared pool, so one visitor starting run after run replaces their own older ones, and takes
-// at most that many places in the pool.
+// hash is kept. Active runs, cumulative call admissions and every ledger read are bounded: evicting
+// an active run therefore cannot let a public caller grow persistent state or per-response work
+// without a limit.
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 
-import { EngineError, verifyChain, type AuditEntry, type FlowPosition, type SessionState } from "../../../src/index.ts";
+import { EngineError, ledgerBase, verifyChain, type AuditEntry, type FlowPosition, type SessionState } from "../../../src/index.ts";
 import { SCRIPTS, type DemoWorld, type ScriptRun, type Scripts } from "./script.ts";
 
 export interface StepResult {
@@ -40,10 +40,12 @@ export interface RunView extends FlowView {
   callId: string | null;
   state: SessionState | null;
   position: FlowPosition | null;
-  /** This call's entries, in order. */
+  /** This call's first bounded page of entries, in order. */
   ledger: AuditEntry[];
-  /** The whole ledger's hash chain (every run's calls share one ledger). */
-  chain: { ok: boolean; entries: number };
+  /** Whether `ledger` contains every entry for this scripted call. */
+  ledgerComplete: boolean;
+  /** Incremental verification of the shared ledger: each view checks at most one bounded page. */
+  chain: { ok: boolean; entries: number; verified: number; complete: boolean };
   /** The receipt's capability link (`/r/<token>`), once the call ended with a receipt. */
   receiptLink: string | null;
 }
@@ -56,8 +58,24 @@ export interface StartedRun extends RunView {
 
 /** The longest run key a request may send; longer is refused unread. */
 const MAX_RUN_KEY_LENGTH = 64;
+/** One response never reads or hashes more unrelated history than this. */
+const CHAIN_PAGE_ENTRIES = 256;
+/** Scripted calls are small; unsafe future growth is reported and truncated at this boundary. */
+const CALL_PAGE_ENTRIES = 256;
+const DEFAULT_MAX_LEDGER_ENTRIES = 10_000;
+const DEFAULT_MAX_CALLS = 1_000;
+const DEFAULT_MAX_CALLS_PER_VISITOR = 100;
 
-export type RunAnswer = { ok: true; view: RunView } | { ok: false; status: 404 | 409; error: "not_found" | "busy" | "done" };
+export type RunAnswer = { ok: true; view: RunView } | { ok: false; status: 404 | 409 | 429; error: "not_found" | "busy" | "done" | "capacity" };
+
+export interface DemoRunLimits {
+  /** No first step may create a call once the shared ledger reaches this durable sequence. */
+  maxLedgerEntries?: number;
+  /** Calls this server process may admit in total, even when a scripted start fails. */
+  maxCalls?: number;
+  /** Calls one visitor may start during this server process, even when old runs are evicted. */
+  maxCallsPerVisitor?: number;
+}
 
 interface Run {
   runId: string;
@@ -78,19 +96,40 @@ export class DemoRuns {
   readonly #world: DemoWorld;
   readonly #max: number;
   readonly #maxPerVisitor: number;
+  readonly #maxLedgerEntries: number;
+  readonly #maxCalls: number;
+  readonly #maxCallsPerVisitor: number;
   readonly #scripts: Scripts;
   readonly #runs = new Map<string, Run>();
+  readonly #callsByVisitor = new Map<string, number>();
+  #calls = 0;
+  /** Admission checks take turns across runs, so a concurrent burst cannot pass one ledger-head check. */
+  #admissionTurn: Promise<unknown> = Promise.resolve();
+  #ledgerReservations = 0;
+  /** Views take turns advancing one bounded page of the shared chain summary. */
+  #chainTurn: Promise<unknown> = Promise.resolve();
+  #chainPoint: { seq: number; hash: string } | null = null;
+  #chainOk = true;
 
   /**
    * Keeps the newest `maxRuns` runs (default 20), and each visitor's newest `maxPerVisitor` (default
    * 3); an older run answers 404. `scripts` defaults to the demo's four flows.
    */
-  constructor(world: DemoWorld, maxRuns = 20, scripts: Scripts = SCRIPTS, maxPerVisitor = 3) {
+  constructor(world: DemoWorld, maxRuns = 20, scripts: Scripts = SCRIPTS, maxPerVisitor = 3, limits: DemoRunLimits = {}) {
     if (!Number.isSafeInteger(maxPerVisitor) || maxPerVisitor < 1) throw new RangeError("maxPerVisitor must be a whole number from 1");
+    const maxLedgerEntries = limits.maxLedgerEntries ?? DEFAULT_MAX_LEDGER_ENTRIES;
+    const maxCalls = limits.maxCalls ?? DEFAULT_MAX_CALLS;
+    const maxCallsPerVisitor = limits.maxCallsPerVisitor ?? DEFAULT_MAX_CALLS_PER_VISITOR;
+    if (!Number.isSafeInteger(maxLedgerEntries) || maxLedgerEntries < 1) throw new RangeError("maxLedgerEntries must be a whole number from 1");
+    if (!Number.isSafeInteger(maxCalls) || maxCalls < 1) throw new RangeError("maxCalls must be a whole number from 1");
+    if (!Number.isSafeInteger(maxCallsPerVisitor) || maxCallsPerVisitor < 1) throw new RangeError("maxCallsPerVisitor must be a whole number from 1");
     this.#world = world;
     this.#max = maxRuns;
     this.#scripts = scripts;
     this.#maxPerVisitor = maxPerVisitor;
+    this.#maxLedgerEntries = maxLedgerEntries;
+    this.#maxCalls = maxCalls;
+    this.#maxCallsPerVisitor = maxCallsPerVisitor;
   }
 
   /** Whether `flow` is one of these runs' scripts. */
@@ -151,6 +190,14 @@ export class DemoRuns {
     if (run.failed || index >= steps.length) return { ok: false, status: 409, error: "done" };
     run.busy = true;
     try {
+      if (index === 0) {
+        if (!(await this.#admitFirstStep(run))) return { ok: false, status: 429, error: "capacity" };
+        try {
+          return { ok: true, view: await this.#inTurn(run, () => this.#runStep(run, index)) };
+        } finally {
+          this.#ledgerReservations--;
+        }
+      }
       return { ok: true, view: await this.#inTurn(run, () => this.#runStep(run, index)) };
     } finally {
       run.busy = false;
@@ -186,11 +233,27 @@ export class DemoRuns {
     return next;
   }
 
+  /** Reserves one call admission under a global turn, before its script can call startCall. */
+  #admitFirstStep(run: Run): Promise<boolean> {
+    const next = this.#admissionTurn.then(async () => {
+      const visitorCalls = this.#callsByVisitor.get(run.visitor) ?? 0;
+      if (this.#calls >= this.#maxCalls || visitorCalls >= this.#maxCallsPerVisitor) return false;
+      if ((await this.#world.ledger.head()).seq + this.#ledgerReservations >= this.#maxLedgerEntries) return false;
+      // A failed scripted start still spends an admission: repeated failures must not bypass the
+      // per-visitor cumulative bound, while a successful start advances the durable global bound.
+      this.#callsByVisitor.set(run.visitor, visitorCalls + 1);
+      this.#calls++;
+      this.#ledgerReservations++;
+      return true;
+    });
+    this.#admissionTurn = next.catch(() => undefined);
+    return next;
+  }
+
   async #view(run: Run): Promise<RunView> {
     const { engine, ledger } = this.#world;
     const callId = run.call.callId === "" ? null : run.call.callId;
-    const all = await ledger.list();
-    const chain = verifyChain(all);
+    const callPage = callId === null ? [] : await ledger.listCall(callId, CALL_PAGE_ENTRIES + 1);
     return {
       runId: run.runId,
       ...this.#describe(run.flow),
@@ -200,9 +263,36 @@ export class DemoRuns {
       callId,
       state: callId === null ? null : await engine.state(callId),
       position: callId === null ? null : await engine.flowPosition(callId),
-      ledger: callId === null ? [] : all.filter((entry) => entry.callId === callId),
-      chain: { ok: chain.ok, entries: all.length },
+      ledger: callPage.slice(0, CALL_PAGE_ENTRIES),
+      ledgerComplete: callPage.length <= CALL_PAGE_ENTRIES,
+      chain: await this.#chainView(),
       receiptLink: run.call.receiptToken === null ? null : `/r/${run.call.receiptToken}`,
+    };
+  }
+
+  /** Advances the shared chain summary by one page, serialized across concurrent run views. */
+  #chainView(): Promise<RunView["chain"]> {
+    const next = this.#chainTurn.then(() => this.#advanceChain());
+    this.#chainTurn = next.catch(() => undefined);
+    return next;
+  }
+
+  async #advanceChain(): Promise<RunView["chain"]> {
+    const { ledger } = this.#world;
+    let point = this.#chainPoint ?? (this.#chainPoint = await ledgerBase(ledger));
+    if (this.#chainOk) {
+      const page = await ledger.list(point.seq + 1, CHAIN_PAGE_ENTRIES);
+      const checked = verifyChain(page, point);
+      if (checked.ok) point = this.#chainPoint = checked.head;
+      else this.#chainOk = false;
+    }
+    const head = await ledger.head();
+    if (this.#chainOk && (point.seq > head.seq || (point.seq === head.seq && point.hash !== head.hash))) this.#chainOk = false;
+    return {
+      ok: this.#chainOk,
+      entries: head.seq,
+      verified: point.seq,
+      complete: this.#chainOk && point.seq === head.seq && point.hash === head.hash,
     };
   }
 

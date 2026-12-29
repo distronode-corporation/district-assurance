@@ -142,11 +142,103 @@ describe("the demo UI's runs (#205)", () => {
     }
   });
 
+  it("refuses first steps before they create state when cumulative admission is exhausted", async () => {
+    const world = createDemoWorld();
+    try {
+      const runs = new DemoRuns(world, 20, SCRIPTS, 3, { maxLedgerEntries: 1, maxCalls: 1, maxCallsPerVisitor: 1 });
+      const first = await runs.start("entry", "198.51.100.1");
+      assert.equal((await runs.step(first.runId, first.runKey)).ok, true);
+      assert.equal((await world.ledger.head()).seq, 1, "the admitted first step created its call");
+
+      const sameVisitor = await runs.start("entry", "198.51.100.1");
+      assert.deepEqual(await runs.step(sameVisitor.runId, sameVisitor.runKey), { ok: false, status: 429, error: "capacity" });
+      const otherVisitor = await runs.start("entry", "198.51.100.2");
+      assert.deepEqual(await runs.step(otherVisitor.runId, otherVisitor.runKey), { ok: false, status: 429, error: "capacity" });
+      assert.equal((await world.ledger.head()).seq, 1, "neither refusal reached startCall");
+      const untouched = await runs.view(otherVisitor.runId, otherVisitor.runKey);
+      assert.ok(untouched.ok);
+      assert.deepEqual([untouched.view.next, untouched.view.callId, untouched.view.ledger], [0, null, []]);
+    } finally {
+      await world.close();
+    }
+  });
+
+  it("keeps the cumulative visitor quota separate while the durable global budget remains", async () => {
+    const world = createDemoWorld();
+    try {
+      const runs = new DemoRuns(world, 20, SCRIPTS, 3, { maxLedgerEntries: 10, maxCalls: 2, maxCallsPerVisitor: 1 });
+      const first = await runs.start("entry", "198.51.100.1");
+      assert.equal((await runs.step(first.runId, first.runKey)).ok, true);
+      const sameVisitor = await runs.start("entry", "198.51.100.1");
+      assert.deepEqual(await runs.step(sameVisitor.runId, sameVisitor.runKey), { ok: false, status: 429, error: "capacity" });
+      const otherVisitor = await runs.start("entry", "198.51.100.2");
+      assert.equal((await runs.step(otherVisitor.runId, otherVisitor.runKey)).ok, true, "another visitor still has its legitimate admission");
+      assert.equal((await world.ledger.head()).seq, 2);
+      const afterGlobalCap = await runs.start("entry", "198.51.100.3");
+      assert.deepEqual(await runs.step(afterGlobalCap.runId, afterGlobalCap.runKey), { ok: false, status: 429, error: "capacity" });
+    } finally {
+      await world.close();
+    }
+  });
+
+  it("reserves cumulative capacity across concurrent first steps", async () => {
+    const world = createDemoWorld();
+    try {
+      const runs = new DemoRuns(world, 20, SCRIPTS, 3, { maxLedgerEntries: 1, maxCallsPerVisitor: 2 });
+      const a = await runs.start("entry", "198.51.100.1");
+      const b = await runs.start("entry", "198.51.100.2");
+      const answers = await Promise.all([runs.step(a.runId, a.runKey), runs.step(b.runId, b.runKey)]);
+      assert.equal(answers.filter((answer) => answer.ok).length, 1, "only one first step reached startCall");
+      assert.deepEqual(answers.find((answer) => !answer.ok), { ok: false, status: 429, error: "capacity" });
+      assert.equal((await world.ledger.head()).seq, 1);
+    } finally {
+      await world.close();
+    }
+  });
+
+  it("reads bounded chain pages and a bounded per-call page", async () => {
+    const world = createDemoWorld();
+    try {
+      for (let n = 0; n < 300; n++) {
+        await world.ledger.append({ callId: `seed_${n}`, actor: "system", event: "module.event", at: "2026-01-01T00:00:00.000Z", detail: { n } });
+      }
+      const chainPages: Array<[number | undefined, number | undefined]> = [];
+      const callPages: Array<[string, number]> = [];
+      const list = world.ledger.list.bind(world.ledger);
+      const listCall = world.ledger.listCall.bind(world.ledger);
+      world.ledger.list = async (from, limit) => {
+        chainPages.push([from, limit]);
+        return list(from, limit);
+      };
+      world.ledger.listCall = async (callId, limit) => {
+        callPages.push([callId, limit]);
+        return listCall(callId, limit);
+      };
+
+      const runs = new DemoRuns(world, 20, SCRIPTS, 3, { maxLedgerEntries: 1_000 });
+      const run = await runs.start("entry", "visitor");
+      assert.deepEqual(run.chain, { ok: true, entries: 300, verified: 256, complete: false });
+      const caughtUp = await runs.view(run.runId, run.runKey);
+      assert.ok(caughtUp.ok);
+      assert.deepEqual(caughtUp.view.chain, { ok: true, entries: 300, verified: 300, complete: true });
+      const stepped = await runs.step(run.runId, run.runKey);
+      assert.ok(stepped.ok);
+      assert.equal(stepped.view.ledgerComplete, true);
+      assert.deepEqual(callPages, [[stepped.view.callId!, 257]], "the call view asks for only one bounded page plus its truncation sentinel");
+      assert.deepEqual(chainPages, [[1, 256], [257, 256], [301, 256]], "each response advances at most one bounded chain page");
+    } finally {
+      await world.close();
+    }
+  });
+
   it("refuses a per-visitor cap that is not a whole number from 1", () => {
     const world = createDemoWorld();
     for (const cap of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
       assert.throws(() => new DemoRuns(world, 20, SCRIPTS, cap), /maxPerVisitor must be a whole number from 1/, String(cap));
     }
+    assert.throws(() => new DemoRuns(world, 20, SCRIPTS, 3, { maxLedgerEntries: 0 }), /maxLedgerEntries must be a whole number from 1/);
+    assert.throws(() => new DemoRuns(world, 20, SCRIPTS, 3, { maxCalls: Number.POSITIVE_INFINITY }), /maxCalls must be a whole number from 1/);
+    assert.throws(() => new DemoRuns(world, 20, SCRIPTS, 3, { maxCallsPerVisitor: 1.5 }), /maxCallsPerVisitor must be a whole number from 1/);
   });
 
   it("over HTTP: one visitor cannot read or step another's run, and each visitor holds 3 runs at most", async (ctx) => {

@@ -93,6 +93,17 @@ describe("SqliteRecordStore on a file passes the RecordStore erasure contract", 
 });
 
 describe("SQLite stores", () => {
+  it("lists one call through the bounded call index", async () => {
+    const ledger = new SqliteAuditLedger(openSqliteDatabase(":memory:"));
+    const first = await ledger.append(entry(1));
+    await ledger.append(entry(2));
+    const last = await ledger.append({ ...entry(3), callId: "call_1" });
+    assert.deepEqual(await ledger.listCall("call_1", 1), [first]);
+    assert.deepEqual(await ledger.listCall("call_1", 2), [first, last]);
+    assert.deepEqual(await ledger.listCall("missing", 2), []);
+    await assert.rejects(ledger.listCall("call_1", 0), /limit must be an integer of 1 or more/);
+  });
+
   it("keep the ledger, subjects and records across a restart, and the chain goes on", onFile, async () => {
     const path = newFile();
     const first = openStores(path);

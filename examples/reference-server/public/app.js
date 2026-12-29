@@ -167,9 +167,11 @@ function renderState(view) {
 }
 
 async function renderLedger(view) {
-  $("chain").textContent = view.chain.ok
-    ? `The server checked the whole ledger (${view.chain.entries} entries, every run's calls): hash chain intact.`
-    : "The server found the ledger's hash chain BROKEN.";
+  $("chain").textContent = !view.chain.ok
+    ? "The server found the ledger's hash chain BROKEN."
+    : view.chain.complete
+      ? `The server checked the whole ledger (${view.chain.entries} entries, every run's calls): hash chain intact.`
+      : `The server checked a bounded page and verified the hash chain through entry ${view.chain.verified} of ${view.chain.entries}; later views continue from there.`;
   const body = $("ledger");
   body.replaceChildren();
   const checks = [];
@@ -189,6 +191,12 @@ async function renderLedger(view) {
   if (view.ledger.length === 0) {
     const row = el("tr");
     const cell = el("td", "No entries for this call yet.", "muted");
+    cell.colSpan = 6;
+    row.append(cell);
+    body.append(row);
+  } else if (!view.ledgerComplete) {
+    const row = el("tr");
+    const cell = el("td", "This call has more entries than the bounded demo view displays.", "muted");
     cell.colSpan = 6;
     row.append(cell);
     body.append(row);

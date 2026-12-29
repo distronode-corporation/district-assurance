@@ -299,6 +299,7 @@ export class SqliteAuditLedger implements AuditLedger {
       CREATE TRIGGER IF NOT EXISTS audit_entries_no_replace BEFORE INSERT ON audit_entries
         WHEN EXISTS (SELECT 1 FROM audit_entries WHERE seq = NEW.seq OR (NEW.event_id IS NOT NULL AND event_id = NEW.event_id))
         BEGIN SELECT RAISE(ABORT, 'the audit ledger is append-only'); END;
+      CREATE INDEX IF NOT EXISTS audit_entries_call_id ON audit_entries(json_extract(entry, '$.callId'));
     `);
   }
 
@@ -328,6 +329,15 @@ export class SqliteAuditLedger implements AuditLedger {
     return this.#db
       .prepare("SELECT entry FROM audit_entries WHERE seq >= ? ORDER BY seq LIMIT ?")
       .all(fromSeq, limit ?? -1)
+      .map((row) => fromStored<AuditEntry>(row.entry));
+  }
+
+  /** At most `limit` entries for one call, using the expression index created above. */
+  async listCall(callId: string, limit: number): Promise<AuditEntry[]> {
+    if (!(Number.isSafeInteger(limit) && limit >= 1)) throw new TypeError("SqliteAuditLedger.listCall: limit must be an integer of 1 or more");
+    return this.#db
+      .prepare("SELECT entry FROM audit_entries WHERE json_extract(entry, '$.callId') = ? ORDER BY seq LIMIT ?")
+      .all(callId, limit)
       .map((row) => fromStored<AuditEntry>(row.entry));
   }
 

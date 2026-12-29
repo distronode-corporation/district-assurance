@@ -64,8 +64,13 @@ How the page is kept small and safe:
   as an unknown run does). The page holds the key in memory, so a reload starts over.
 - The server keeps each visitor's newest 3 runs (the visitor is the caller the rate limit counts):
   a visitor who already holds 3 replaces their own oldest. Beyond that it keeps the newest 20 of
-  all, so once the pool is full a new run replaces the oldest run, whoever started it. Like the
-  rest of this server it is a local demo, not hardened for production.
+  all, so once the pool is full a new run replaces the oldest run, whoever started it. Eviction
+  does not reset admission: the process admits at most 1,000 calls in total and 100 per visitor,
+  and no first step creates a call once the shared ledger reaches sequence 10,000 (including across
+  restarts with `STORE_DIR`). A capacity refusal is `429`; restart an in-memory demo or rotate an
+  intentionally retained demo store to reopen it. Ledger views read only bounded pages and continue
+  chain verification incrementally. Like the rest of this server it is a local demo, not hardened
+  for production.
 - The sample receiver of record deliveries (`POST /webhooks/records`) keeps the idempotency keys it
   has received in memory only, so a restart forgets them and a redelivered record is applied again.
   A real receiver must store them durably, and mark a key received in the same transaction that

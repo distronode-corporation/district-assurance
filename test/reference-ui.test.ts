@@ -263,7 +263,7 @@ describe("reference UI: demo routes", () => {
     const [status, view] = await start("deposit");
     assert.equal(status, 201);
     assert.match(view.runId, /^run_[0-9a-f-]{36}$/);
-    assert.deepEqual([view.next, view.done, view.callId, view.state, view.position, view.ledger], [0, false, null, null, null, []]);
+    assert.deepEqual([view.next, view.done, view.callId, view.state, view.position, view.ledger, view.ledgerComplete], [0, false, null, null, null, [], true]);
     let last: RunView = view;
     for (let i = 0; i < SCRIPTS.deposit.length; i++) {
       const res = await next(view.runId);
@@ -273,6 +273,8 @@ describe("reference UI: demo routes", () => {
       assert.equal(last.results[i]!.ok, true, `${last.results[i]!.label}: ${last.results[i]!.detail}`);
       assert.ok(last.ledger.every((e) => e.callId === last.callId), "only this call's entries");
       assert.equal(last.chain.ok, true);
+      assert.equal(last.chain.complete, true);
+      assert.equal(last.ledgerComplete, true);
     }
     assert.equal(last.done, true);
     assert.equal(last.state!.phase, "ended");
