@@ -24,13 +24,16 @@
     "SECURITY.md"
   ],
   "rules": [
-    "`district-assurance` needs Node.js 24.19 or newer. Import only from its entry points `district-assurance`, `district-assurance/testing`, `district-assurance/stripe` and `district-assurance/carrier`; the reference server and the examples are not in the npm package.",
+    "`district-assurance` needs Node.js 24.19 or newer. The reference server and the examples are not in the npm package.",
+    "Import only from the entry points `district-assurance`, `district-assurance/testing`, `district-assurance/stripe` and `district-assurance/carrier`.",
     "Call the engine from host code: keypad events, tool handlers and webhook routes. The model never calls it and never sees the values it compares. Run a protected action only after `await engine.authorize(callId, scope)` returns true.",
-    "Run `validateConfig(config, registry)` when a FlowConfig is saved; it returns every problem and does not throw. `createEngine` throws a `ConfigError` on any problem. Where no engine runs, build the registry with `new ModuleRegistry({ modules: builtInModules(), adapters: [...] })`: an adapter you leave out is reported as missing.",
+    "Run `validateConfig(config, registry)` when a FlowConfig is saved; it returns every problem and does not throw. `createEngine` throws a `ConfigError` on any problem.",
+    "To validate a FlowConfig where no engine runs, build the registry with `new ModuleRegistry({ modules: builtInModules(), adapters: [...] })`: an adapter you leave out is reported as missing.",
     "Do not set money movement, contact changes or access below level 2: the config is refused. Level 2 and above also need a factor that is not something the caller knows, so keypad knowledge or a PIN alone is not enough.",
     "Caller ID is never a factor, and no factor plug-in may take one. Do not treat a calling number that matches the record as proof of identity.",
     "The package has no production storage. Use the in-memory adapters and the fakes in `district-assurance/testing` for tests and demos, write durable adapters for a real host, and run `sessionStoreContract` against your session store.",
     "The host must call `engine.expirePaymentLinks(callId)` from a timer or a sweep at a payment link's deadline, 15 minutes after it is texted by default. The engine expires the link in that call and starts no timer of its own.",
-    "`district-assurance simulate config.json --flow deposit --script pass` exits 0 when the flow ran, whatever its outcome, so do not use the exit code as proof that the flow completed: read the printed result. Exit 1 is a refused config, flow or script, 2 bad usage, 3 a step the simulator has no caller for."
+    "`district-assurance simulate config.json --flow deposit --script pass` exits 0 when the flow ran, whatever its outcome. The exit code is no proof that the flow completed: read the printed result.",
+    "Exit codes of `district-assurance simulate`: 1 is a refused config, flow or script, 2 bad usage, 3 a step the simulator has no caller for."
   ]
 }
