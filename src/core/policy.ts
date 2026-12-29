@@ -201,8 +201,19 @@ export const SCOPE_PREFIX_CLASSES: ReadonlyArray<readonly [prefix: string, cls: 
   ["intake.", "none"],
 ];
 
-/** Factors that are not something the caller knows. Level 2 and above need one of them. */
-export const NON_KNOWLEDGE_FACTORS: readonly string[] = ["text_code", "carrier_identity_match", "photo_id", "callback"];
+/**
+ * Factors that bind evidence to the current caller. Level 2 and above need one of them.
+ * `carrier_identity_match` is deliberately absent: it corroborates the subscriber record for the
+ * number on file, but does not prove that the current caller possesses or participates on it.
+ */
+export const NON_KNOWLEDGE_FACTORS: readonly string[] = ["text_code", "photo_id", "callback"];
+
+const CALLER_BOUND_FACTORS = NON_KNOWLEDGE_FACTORS;
+
+/** Whether recorded verification methods contain evidence bound to the current caller. */
+function hasCallerBoundFactor(methods: unknown): boolean {
+  return Array.isArray(methods) && methods.some((kind) => typeof kind === "string" && CALLER_BOUND_FACTORS.includes(kind));
+}
 
 /**
  * Factors that prove possession of the number on file, and share its weaknesses (a SIM swap, a
@@ -255,14 +266,13 @@ export const MAX_KEYPAD_ATTEMPTS = 5;
 /** A conservative starting policy. Contact and payout changes need the photo ID tier. */
 export function defaultVerificationPolicy(): VerificationPolicy {
   return {
-    version: "default-1",
+    version: "default-2",
     levels: [
       { level: 1, anyOf: [["keypad_knowledge"]] },
       {
         level: 2,
         anyOf: [
           ["keypad_knowledge", "text_code"],
-          ["keypad_knowledge", "carrier_identity_match"],
           ["pin", "text_code"],
         ],
       },
@@ -407,8 +417,8 @@ function checkFactorSet(level: number, set: string[], knownFactors: readonly str
   }
   if (new Set(set).size !== set.length) errors.push(problem("policy.factor_set_duplicate", `${label}: a factor is repeated`, at));
   if (level >= 2 && new Set(set).size < 2) errors.push(problem("policy.factor_set_two", `${label}: level 2 and above need two different factors`, at));
-  if (level >= 2 && !set.some((kind) => NON_KNOWLEDGE_FACTORS.includes(kind))) {
-    errors.push(problem("policy.factor_set_non_knowledge", `${label}: level 2 and above need a factor that is not something the caller knows (${NON_KNOWLEDGE_FACTORS.join(", ")})`, at));
+  if (level >= 2 && !set.some((kind) => CALLER_BOUND_FACTORS.includes(kind))) {
+    errors.push(problem("policy.factor_set_non_knowledge", `${label}: level 2 and above need a factor bound to the current caller (${CALLER_BOUND_FACTORS.join(", ")}); carrier_identity_match only corroborates the record`, at));
   }
   if (set.every((kind) => NUMBER_POSSESSION_FACTORS.includes(kind))) {
     errors.push(problem("policy.factor_set_number_possession", `${label}: possession of the number on file (${NUMBER_POSSESSION_FACTORS.join(", ")}) is never a factor on its own`, at));
@@ -592,7 +602,10 @@ export function evaluateAssurance(
   }
   let level: AssuranceLevel = 0;
   for (const rule of policy.levels) {
-    if (rule.level > level && rule.anyOf.some((set) => set.every((kind) => passed.has(kind)))) level = rule.level;
+    // Fail closed even if a caller invokes this exported evaluator with a policy that skipped
+    // validation: carrier subscriber data may be required as corroboration, but cannot stand in
+    // for caller-bound evidence at level 2 or above.
+    if (rule.level > level && rule.anyOf.some((set) => (rule.level < 2 || set.some((kind) => CALLER_BOUND_FACTORS.includes(kind))) && set.every((kind) => passed.has(kind)))) level = rule.level;
   }
   return { level, counted: [...passed].sort(), discounted };
 }

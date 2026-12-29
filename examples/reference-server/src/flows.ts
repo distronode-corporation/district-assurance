@@ -9,9 +9,10 @@
 //   nothing else counts. The grant covers `owner.command` only. The ledger records it (Trace is
 //   always on). Scopes are granted by level, so every verify step names the scopes it is for: a
 //   caller verified for a deposit never holds `owner.command`.
-// - `deposit`: keypad knowledge plus a carrier identity match (level 2, the floor for payments),
-//   a maintenance form the caller confirms, a payment link texted to the number on file, a consent,
-//   and a signed receipt. The money goes to the platform's own account (`platform` mode).
+// - `deposit`: keypad knowledge plus a redeemed text code (level 2, the floor for payments), with
+//   carrier signals as a risk check, a maintenance form the caller confirms, a payment link texted
+//   to the number on file, a consent, and a signed receipt. The money goes to the platform's own
+//   account (`platform` mode).
 // - `deposit-connect`: the same verification and a deposit on the business's own account
 //   (`connect` mode, a made-up connected account), with a 10-minute link and cards and wallets only.
 // - `entry`: verification to level 2 for `entry.open` (an access scope, never below level 2), then
@@ -22,20 +23,21 @@ import { defaultVerificationPolicy, type FlowConfig } from "../../../src/index.t
 
 export function demoConfig(): FlowConfig {
   const policy = defaultVerificationPolicy();
-  policy.version = "demo-1";
+  policy.version = "demo-2";
   policy.levels[0] = { level: 1, anyOf: [["keypad_knowledge"], ["pin"]] };
+  policy.textCodeCountryCodes = ["1"];
   policy.scopes["owner.command"] = 1;
   // An owner's own command moves no money and changes no contact details; its floor is 0.
   policy.scopeClasses = { "owner.command": "none" };
   policy.scopes["entry.open"] = 2;
   return {
     version: 1,
-    revision: "demo-2026-11",
+    revision: "demo-2026-12",
     policy,
     modules: {
       badge: {
         settings: {
-          factors: ["keypad_knowledge", "pin", "carrier_identity_match", "photo_id"],
+          factors: ["keypad_knowledge", "pin", "carrier_identity_match", "text_code", "photo_id"],
           pin: { mode: "keyed_hash", minDigits: 4, maxDigits: 8, maxAttemptsPerCall: 3 },
         },
       },
@@ -76,7 +78,7 @@ export function demoConfig(): FlowConfig {
       deposit: {
         summary: "Verify to level 2, file a repair, take a deposit by link, ask consent, sign a receipt.",
         steps: [
-          { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["intake.file", "payment.request"] },
+          { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["intake.file", "payment.request"] },
           { type: "dossier.collect", form: "maintenance" },
           { type: "paylink.request", amountMinor: 15000, currency: "cad", description: "Repair deposit", amountSource: "price_list", mode: "platform" },
           { type: "trace.consent", purpose: "repair_texts" },
@@ -86,7 +88,7 @@ export function demoConfig(): FlowConfig {
       "deposit-connect": {
         summary: "Verify to level 2 and take a deposit on the business's own account.",
         steps: [
-          { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["payment.request"] },
+          { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["payment.request"] },
           {
             type: "paylink.request",
             amountMinor: 5000,
@@ -103,14 +105,14 @@ export function demoConfig(): FlowConfig {
       entry: {
         summary: "Verify to level 2, then a signed 30-second grant for the front door.",
         steps: [
-          { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["entry.open"] },
+          { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["entry.open"] },
           { type: "gate.grant", target: "front-door", lifetimeSeconds: 30 },
         ],
       },
       visit: {
         summary: "Verify to level 2, take a deposit by a Stripe test-mode link, open the front door once paid, sign a receipt.",
         steps: [
-          { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["payment.request", "entry.open"] },
+          { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["payment.request", "entry.open"] },
           { type: "paylink.request", amountMinor: 2500, currency: "cad", description: "Visit deposit (Stripe test mode)", amountSource: "price_list", mode: "platform" },
           { type: "gate.grant", target: "front-door", lifetimeSeconds: 30 },
           { type: "trace.receipt" },

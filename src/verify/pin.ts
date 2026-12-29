@@ -18,7 +18,7 @@ import type { AttemptCounters, AuditEntry, SubjectRecord } from "../core/adapter
 import { EngineError } from "../core/errors.ts";
 import { assertFlowNotEnded, currentStep } from "../core/flow.ts";
 import { hexDigestsEqual, sha256Hex } from "../core/hash.ts";
-import { capCallLevel } from "../core/policy.ts";
+import { NON_KNOWLEDGE_FACTORS, capCallLevel } from "../core/policy.ts";
 import type { CallRecord, EngineRuntime } from "../core/runtime.ts";
 import { BADGE, type BadgeSlice } from "./badge.ts";
 import { isCallingNumber } from "./counters.ts";
@@ -112,18 +112,22 @@ export async function duressPinProblem(
 
 /**
  * What choosing a PIN needs of the call: no flow running or ended, the call open, and a grant at
- * PIN_ENROLMENT_LEVEL or above (under the attestation cap) that has not expired. With a subject key, also that verification is
- * still for that subject.
+ * PIN_ENROLMENT_LEVEL or above (under the attestation cap) that has not expired and whose recorded
+ * methods include caller-bound evidence. The method check also rejects grants issued by an older,
+ * unsafe policy from knowledge plus a carrier subscriber match. With a subject key, also that
+ * verification is still for that subject.
  */
 function assertCanEnrol(rt: EngineRuntime, record: CallRecord, subjectKey?: string): void {
   assertFlowNotEnded(record);
   if (currentStep(record) !== null) throw new EngineError("precondition_failed", "a PIN is chosen outside a flow, not during one");
   if (record.state.phase !== "open") throw new EngineError("invalid_transition", `a PIN is chosen on an open call, not while ${record.state.phase}`);
   const grant = record.state.grant;
+  const methods = (record.modules[BADGE] as unknown as Partial<BadgeSlice> | undefined)?.lastMethods;
+  const callerBound = Array.isArray(methods) && methods.some((kind) => typeof kind === "string" && NON_KNOWLEDGE_FACTORS.includes(kind));
   // The grant's level under today's attestation cap, as `authorize` reads it: a cap turned on since
   // the grant was issued applies to it.
-  if (grant === null || capCallLevel(rt.policy, grant.level, record) < PIN_ENROLMENT_LEVEL || rt.clock.now().getTime() >= Date.parse(grant.expiresAt)) {
-    throw new EngineError("scope_denied", `choosing a PIN needs a verification at level ${PIN_ENROLMENT_LEVEL} or above on this call`);
+  if (grant === null || capCallLevel(rt.policy, grant.level, record) < PIN_ENROLMENT_LEVEL || rt.clock.now().getTime() >= Date.parse(grant.expiresAt) || !callerBound) {
+    throw new EngineError("scope_denied", `choosing a PIN needs a verification at level ${PIN_ENROLMENT_LEVEL} or above with a caller-bound factor on this call`);
   }
   if (subjectKey !== undefined && (record.modules[BADGE] as unknown as BadgeSlice).subjectKey !== subjectKey) {
     throw new EngineError("precondition_failed", "verification restarted for another subject; choose the PIN again");

@@ -8,6 +8,7 @@ import { describe, it } from "node:test";
 
 import type { AttemptCounterKey } from "../src/core/adapters.ts";
 import type { FlowConfig } from "../src/core/config.ts";
+import type { CallRecord } from "../src/core/runtime.ts";
 import { subjectKeyFor } from "../src/verify/knowledge.ts";
 import { TEST_KNOWLEDGE_KEY, testSubject, type TestEngine } from "../src/testing/index.ts";
 import { ACCOUNT, DOB, PHONE_ON_FILE, PIN, pinOnFile, rejects, setup, testConfig } from "./helpers.ts";
@@ -19,11 +20,30 @@ const OWNER = subjectKeyFor(TEST_KNOWLEDGE_KEY, ACCOUNT);
 const CHOSEN = "5831";
 const pinSettings = (c: FlowConfig) => c.modules.badge!.settings as { pin: { maxAttemptsPerCall: number } };
 
+function enableTextCode(c: FlowConfig): void {
+  (c.modules.badge!.settings as { factors: string[] }).factors.push("text_code");
+  c.policy.textCodeCountryCodes = ["1"];
+}
+
 function enrolSetup(): TestEngine {
-  const t = setup({ config: testConfig((c) => (pinSettings(c).pin.maxAttemptsPerCall = 5)) });
+  const t = setup({
+    config: testConfig((c) => {
+      pinSettings(c).pin.maxAttemptsPerCall = 5;
+      enableTextCode(c);
+    }),
+  });
   t.records.putSubject("ws_test", testSubject(TEST_KNOWLEDGE_KEY, { accountNumber: NEW_ACCOUNT, phoneOnFile: NEW_PHONE, knowledge: { dob: DOB } }));
   t.carrier.set(NEW_PHONE, { identityMatch: "match" });
   return t;
+}
+
+async function redeemTextCode(t: TestEngine, callId: string): Promise<void> {
+  const before = t.messages.sent.length;
+  await t.engine.sendTextCode(callId);
+  for (let i = 0; i < 10; i++) await new Promise<void>((resolve) => setImmediate(resolve));
+  const text = t.messages.sent.slice(before).find((message) => message.purpose === "one_time_code")!;
+  const code = /\d{6}/.exec(text.body)![0];
+  assert.deepEqual(await t.engine.checkTextCode(callId, code), { matched: true, locked: false });
 }
 
 async function verified(t: TestEngine): Promise<string> {
@@ -31,6 +51,7 @@ async function verified(t: TestEngine): Promise<string> {
   await t.engine.beginVerification(callId, { accountNumber: NEW_ACCOUNT });
   await t.engine.submitKeypad(callId, { dob: DOB });
   await t.engine.checkCarrier(callId);
+  await redeemTextCode(t, callId);
   assert.equal((await t.engine.finishVerification(callId)).level, 2);
   return callId;
 }
@@ -89,10 +110,24 @@ describe("#74 hostile: the PIN a caller chooses", () => {
     }
     assert.equal((await t.records.getSubject("ws_test", NEW_SUBJECT))!.pinDigest, undefined);
   });
+
+  it("P4 refuses a legacy level 2 grant based only on knowledge and a carrier subscriber match", async () => {
+    const t = enrolSetup();
+    const callId = await verified(t);
+    const stored = (await t.sessions.get("ws_test", callId))!;
+    const record = structuredClone(stored.record) as unknown as CallRecord;
+    record.state.factors = record.state.factors.filter((factor) => factor.kind !== "text_code");
+    record.state.grant!.policyVersion = "default-1";
+    (record.modules.badge as unknown as { lastMethods: string[] }).lastMethods = ["carrier_identity_match", "keypad_knowledge"];
+    assert.deepEqual(await t.sessions.compareAndSet("ws_test", callId, stored.version, record as never), { ok: true, version: stored.version + 1 });
+    assert.equal(await t.engine.authorize(callId, "payment.request"), false, "the legacy grant cannot authorize its level 2 scope");
+    await assert.rejects(t.engine.enrolPin(callId, { pin: CHOSEN, confirm: CHOSEN }), rejects("scope_denied", /caller-bound factor/));
+    assert.equal((await t.records.getSubject("ws_test", NEW_SUBJECT))!.pinDigest, undefined);
+  });
 });
 
 describe("#74 hostile: the business's reset", () => {
-  it("P4 a subject key that is not a string is refused before anything changes", async () => {
+  it("P5 a subject key that is not a string is refused before anything changes", async () => {
     const t = setup();
     for (const subjectKey of [[OWNER], { toString: () => OWNER }]) {
       await assert.rejects(t.engine.resetPin(subjectKey as never), rejects("invalid_input", /subjectKey/), JSON.stringify(subjectKey));
@@ -101,8 +136,13 @@ describe("#74 hostile: the business's reset", () => {
     assert.equal((await t.ledger.list()).some((e) => e.event === "pin.reset"), false);
   });
 
-  it("P5 a reset clears the PIN lock it was asked to, so the owner can enrol and pass again", async () => {
-    const t = setup({ config: testConfig((c) => ((c.modules.badge!.settings as { lockout?: unknown }).lockout = { lockAfterFailures: 1 })) });
+  it("P6 a reset clears the PIN lock it was asked to, so the owner can enrol and pass again", async () => {
+    const t = setup({
+      config: testConfig((c) => {
+        (c.modules.badge!.settings as { lockout?: unknown }).lockout = { lockAfterFailures: 1 };
+        enableTextCode(c);
+      }),
+    });
     const { callId } = await t.engine.startCall();
     await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
     assert.deepEqual(await t.engine.submitPin(callId, "0000"), { matched: false, locked: true });
@@ -116,6 +156,7 @@ describe("#74 hostile: the business's reset", () => {
     await t.engine.beginVerification(enrol.callId, { accountNumber: ACCOUNT });
     assert.deepEqual(await t.engine.submitKeypad(enrol.callId, { dob: DOB }), { matched: true, locked: false });
     await t.engine.checkCarrier(enrol.callId);
+    await redeemTextCode(t, enrol.callId);
     assert.equal((await t.engine.finishVerification(enrol.callId)).level, 2);
     assert.deepEqual(await t.engine.enrolPin(enrol.callId, { pin: PIN, confirm: PIN }), { enrolled: true });
     const next = await t.engine.startCall();

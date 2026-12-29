@@ -80,7 +80,7 @@ with exit code 0. Give the answer in a script file, for example
 The demo runs `owner-command` first: the owner of a line keys a PIN, on two engines that share one
 session store as two processes of a host would; one wrong PIN, then the right one, and a grant for
 owner commands only. Then `deposit`: a made-up caller is verified to level 2 by keypad and a
-carrier match, files a repair request, has a card number read aloud removed from the transcript,
+redeemed texted code, with carrier signals used as a risk check, files a repair request, has a card number read aloud removed from the transcript,
 hears the amount the flow sets read back and confirms it, receives a payment link for that amount,
 pays (a signed Stripe webhook), consents, and the signed receipt and the key set are fetched from
 the server and checked (and a one-byte change fails); that money goes to the platform's account.
@@ -241,7 +241,7 @@ their settings, and named flows, each an ordered list of steps.
   "revision": "2026-11-18.1",
   "policy": { "...": "levels, scopes and their floors (SPEC.md, section 4)" },
   "modules": {
-    "badge": { "settings": { "factors": ["pin", "keypad_knowledge", "carrier_identity_match"],
+    "badge": { "settings": { "factors": ["pin", "keypad_knowledge", "carrier_identity_match", "text_code"],
                              "pin": { "mode": "keyed_hash", "minDigits": 4, "maxDigits": 8, "maxAttemptsPerCall": 3 } } },
     "dossier": { "settings": { "forms": ["..."] } },
     "paylink": { "settings": { "maxAmountMinor": 50000, "mode": "connect", "connectedAccountId": "acct_..." } },
@@ -251,7 +251,7 @@ their settings, and named flows, each an ordered list of steps.
   "flows": {
     "owner-command": { "steps": [{ "type": "badge.verify", "level": 1, "factors": ["pin"], "scopes": ["owner.command"] }] },
     "deposit": { "steps": [
-      { "type": "badge.verify", "level": 2, "factors": ["keypad_knowledge", "carrier_identity_match"], "scopes": ["intake.file", "payment.request"] },
+      { "type": "badge.verify", "level": 2, "factors": ["keypad_knowledge", "carrier_identity_match", "text_code"], "scopes": ["intake.file", "payment.request"] },
       { "type": "dossier.collect", "form": "maintenance" },
       { "type": "paylink.request", "amountMinor": 15000, "currency": "cad", "description": "Repair deposit", "amountSource": "price_list",
         "mode": "connect", "linkLifeMinutes": 15, "paymentMethods": ["card", "apple_pay", "google_pay", "link"] },
@@ -259,7 +259,7 @@ their settings, and named flows, each an ordered list of steps.
       { "type": "trace.receipt" }
     ] },
     "entry": { "steps": [
-      { "type": "badge.verify", "level": 2, "factors": ["keypad_knowledge", "carrier_identity_match"], "scopes": ["entry.open"] },
+      { "type": "badge.verify", "level": 2, "factors": ["keypad_knowledge", "carrier_identity_match", "text_code"], "scopes": ["entry.open"] },
       { "type": "gate.grant", "target": "front-door", "lifetimeSeconds": 30 }
     ] }
   }
@@ -271,7 +271,8 @@ module, a level below a scope's floor, a missing adapter, a bad step), so a host
 when it is saved, never in the middle of a call. The engine runs a flow step by step and allows
 only the current step's work, and none once the flow has ended. Money movement, contact changes and
 access can never go below level 2, whatever a scope is called, and level 2 always needs a factor
-that is not something the caller knows. Pay by link is level 2 by default. There is no
+bound to the current caller. A carrier subscriber match is corroborating data, not that proof.
+Pay by link is level 2 by default. There is no
 configuration UI: config and API come first.
 
 The registry says which modules and adapters the engine has. On a running engine it is

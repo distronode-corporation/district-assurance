@@ -246,7 +246,7 @@ export function createDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
       emails: undefined,
       savedCards: undefined,
       pinVerifier: undefined,
-      codes: undefined,
+      codes: t.codes,
       stepUpSigner: undefined,
     },
   }).engine;
@@ -403,7 +403,7 @@ const ownerCommand: ScriptStep[] = [
   },
 ];
 
-/** Keypad and carrier to level 2, a repair form, a deposit by link settled by a signed webhook, a consent, a receipt. */
+/** Keypad and a texted code to level 2, a repair form, a deposit by link settled by a signed webhook, a consent, a receipt. */
 const deposit: ScriptStep[] = [
   {
     label: "deposit: call started",
@@ -428,6 +428,13 @@ const deposit: ScriptStep[] = [
     async run(w, call) {
       const carrier = await w.engine.checkCarrier(call.callId);
       return pass(`identity match recorded, texted code trusted: ${carrier.textCodeTrusted}`);
+    },
+  },
+  {
+    label: "verify: texted code",
+    async run(w, call) {
+      const matched = await redeemTextCode(w, call.callId);
+      return { detail: matched ? "sent to the number on file and matched" : "did not match", ok: matched };
     },
   },
   {
@@ -509,7 +516,7 @@ const deposit: ScriptStep[] = [
   },
 ];
 
-/** Keypad and carrier to level 2, the scopes the flow's verify step names. */
+/** Keypad and a redeemed text code to level 2, the scopes the flow's verify step names. */
 /**
  * Begins verification for a flow with an hourly limit. Over it, the engine fails the flow and
  * throws `RateLimitedError` with the call still open; the host ends that call, so the step ends it
@@ -531,8 +538,20 @@ export async function verifyToLevel2(w: DemoWorld, call: ScriptRun, scope: strin
   if (refused !== null) return refused;
   await w.engine.submitKeypad(call.callId, { dob: "19850214" });
   await w.engine.checkCarrier(call.callId);
+  await redeemTextCode(w, call.callId);
   const verified = await w.engine.finishVerification(call.callId);
   return { detail: `level ${verified.level}, scopes ${verified.scopes.join(", ")}`, ok: verified.level === 2 && verified.scopes.includes(scope) };
+}
+
+/** Sends and redeems the fake adapter's code without exposing its digits in the scripted output. */
+async function redeemTextCode(w: DemoWorld, callId: string): Promise<boolean> {
+  const before = w.t.messages.sent.length;
+  await w.engine.sendTextCode(callId);
+  // Text dispatch happens after sendTextCode's uniform reply; let that deferred work finish.
+  for (let i = 0; i < 10; i++) await new Promise<void>((resolve) => setImmediate(resolve));
+  const text = w.t.messages.sent.slice(before).find((message) => message.purpose === "one_time_code");
+  const code = text === undefined ? null : /\d{6}/.exec(text.body)?.[0] ?? null;
+  return code !== null && (await w.engine.checkTextCode(callId, code)).matched;
 }
 
 /** A deposit on the business's own account (connect mode), settled by the Connect webhook only. */

@@ -23,7 +23,7 @@ import { assertFlowNotEnded, currentStep } from "./core/flow.ts";
 import type { Actor, DeliveredEvent, EngineEventName, EventListener, ListenerErrorHandler } from "./core/events.ts";
 import { ModuleRegistry, type AssuranceModule, type FlowStep } from "./core/module.ts";
 import { isObject } from "./core/shape.ts";
-import { ATTESTATIONS, capCallLevel, raiseMinimum, scopeClass, scopesForLevel, stepAmount, type AssuranceLevel, type Attestation, type ScopeClass, type StepUpAmount, type VerificationPolicy } from "./core/policy.ts";
+import { ATTESTATIONS, NON_KNOWLEDGE_FACTORS, capCallLevel, raiseMinimum, scopeClass, scopesForLevel, stepAmount, type AssuranceLevel, type Attestation, type ScopeClass, type StepUpAmount, type VerificationPolicy } from "./core/policy.ts";
 import { cardNumberRedactor, interruptLine, type RedactionFinding, type Redactor } from "./core/redaction.ts";
 import { SUPPORTED_LOCALES, isSupportedLocale, type AdapterName, type CallAccess, type CallDraft, type CallRecord, type EngineAdapters, type EngineRuntime, type FlowStatus, type Locale } from "./core/runtime.ts";
 import { MemorySessionStore } from "./core/session-store.ts";
@@ -1674,7 +1674,12 @@ export class Engine {
     const grant = record.state.grant;
     // The grant's level is checked against today's minimum, raised for this request, and today's
     // attestation cap, so a stricter config or a step-up rule applies to grants already issued.
-    const reached = grant !== null && grant.scopes.includes(scope) && now.getTime() < Date.parse(grant.expiresAt) ? capCallLevel(policy, grant.level, record) : 0;
+    // A pre-fix grant without caller-bound methods is held to level 1, closing protected scopes
+    // while preserving any ordinary level-1 scope it legitimately covered.
+    let reached = grant !== null && grant.scopes.includes(scope) && now.getTime() < Date.parse(grant.expiresAt) ? capCallLevel(policy, grant.level, record) : 0;
+    const methods = (record.modules[badge.BADGE] as unknown as Partial<badge.BadgeSlice> | undefined)?.lastMethods;
+    const callerBound = Array.isArray(methods) && methods.some((kind) => typeof kind === "string" && NON_KNOWLEDGE_FACTORS.includes(kind));
+    if (reached >= 2 && !callerBound) reached = 1;
     if (reached >= raised.level) return { ok: true, applied, rules: [] };
     return { ok: false, applied, rules: reached < min ? [] : raised.rules.filter((rule) => rule.level > reached).map((rule) => rule.name) };
   }

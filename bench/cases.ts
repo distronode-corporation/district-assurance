@@ -29,16 +29,17 @@ const DOB = "19850214";
 const PIN = "4826";
 const PHONE_ON_FILE = "+15555550100";
 
-/** The demo's two flows: `owner-command` (a PIN, level 1) and `deposit` (keypad and carrier, level 2). */
+/** The demo's two flows: `owner-command` (a PIN, level 1) and `deposit` (keypad and text code, level 2). */
 export function benchConfig(): FlowConfig {
   const config = defaultConfig();
   config.revision = "bench-1";
   config.policy.levels[0] = { level: 1, anyOf: [["keypad_knowledge"], ["pin"]] };
+  config.policy.textCodeCountryCodes = ["1"];
   config.policy.scopes["owner.command"] = 1;
   config.policy.scopeClasses = { "owner.command": "none" };
   config.modules.badge = {
     settings: {
-      factors: ["keypad_knowledge", "pin", "carrier_identity_match", "photo_id"],
+      factors: ["keypad_knowledge", "pin", "carrier_identity_match", "text_code", "photo_id"],
       pin: { mode: "keyed_hash", minDigits: 4, maxDigits: 8, maxAttemptsPerCall: 3 },
     },
   };
@@ -48,7 +49,7 @@ export function benchConfig(): FlowConfig {
     "owner-command": { steps: [{ type: "badge.verify", level: 1, factors: ["pin"], scopes: ["owner.command"] }] },
     deposit: {
       steps: [
-        { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["intake.file", "payment.request"] },
+        { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["intake.file", "payment.request"] },
         { type: "dossier.collect", form: "maintenance" },
         { type: "paylink.request", amountMinor: 15000, currency: "cad", description: "Repair deposit", amountSource: "price_list" },
         { type: "trace.consent", purpose: "repair_texts" },
@@ -94,7 +95,7 @@ export function largeConfig(): FlowConfig {
     config.flows[`deposit-${i}`] = {
       summary: `Deposit ${i}`,
       steps: [
-        { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["intake.file", "payment.request"] },
+        { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["intake.file", "payment.request"] },
         { type: "dossier.collect", form: `form_${i % 50}` },
         { type: "paylink.request", amountMinor: 1000 + i, currency: "cad", description: `Deposit ${i}`, amountSource: "price_list" },
         { type: "trace.consent", purpose: `purpose_${i % 50}` },
@@ -123,7 +124,7 @@ function receiptBody(seq: number): ReceiptBody {
     startedAt: "2026-01-01T00:00:00.000Z",
     endedAt: "2026-01-01T00:04:00.000Z",
     issuedAt: "2026-01-01T00:04:00.000Z",
-    verification: { level: 2, methods: ["keypad_knowledge", "carrier_identity_match"] },
+    verification: { level: 2, methods: ["keypad_knowledge", "text_code"] },
     records: [{ recordId: "rec_1", formId: "maintenance", digest: "a".repeat(64) }],
     payments: [{ paymentId: "pay_1", status: "paid", amountMinor: 15000, currency: "cad", mode: "platform", providerRef: "cs_fake_1" }],
     consents: [{ purpose: "repair_texts", wordingVersion: "1", wordingDigest: "b".repeat(64), answer: "yes" }],
@@ -163,7 +164,7 @@ export const cases: readonly BenchCase[] = [
   },
   {
     name: "level 2 verification",
-    unit: "start, keypad, carrier, finish",
+    unit: "start, keypad, carrier, text code, finish",
     async setup() {
       const { t } = benchEngine();
       const run = async (): Promise<number> => {
@@ -174,6 +175,11 @@ export const cases: readonly BenchCase[] = [
         await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
         await t.engine.submitKeypad(callId, { dob: DOB });
         await t.engine.checkCarrier(callId);
+        const before = t.messages.sent.length;
+        await t.engine.sendTextCode(callId);
+        for (let i = 0; i < 10; i++) await new Promise<void>((resolve) => setImmediate(resolve));
+        const text = t.messages.sent.slice(before).find((message) => message.purpose === "one_time_code")!;
+        await t.engine.checkTextCode(callId, /\d{6}/.exec(text.body)![0]);
         return (await t.engine.finishVerification(callId)).level;
       };
       assert.equal(await run(), 2);

@@ -27,7 +27,7 @@ export function builtInModules(badge: BadgeModule = badgeModule()): AssuranceMod
 /**
  * Badge, Dossier, Paylink and Trace on (Gate off: it needs doors, and the access adapters; step-up
  * off: it needs its sites, its issuer and its signer), the
- * default policy, keypad knowledge, carrier signals and photo ID as factors, receipts on, and no
+ * default policy, keypad knowledge, carrier corroboration and photo ID as factors, receipts on, and no
  * forms, wordings or flows. A host starts from its own config instead.
  */
 export function defaultConfig(): FlowConfig {

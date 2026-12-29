@@ -53,7 +53,7 @@ describe("validatePolicy", () => {
     assert.deepEqual(errors, [
       "level 4 is not 1, 2 or 3",
       "level 4 set [keypad_knowledge]: level 2 and above need two different factors",
-      "level 4 set [keypad_knowledge]: level 2 and above need a factor that is not something the caller knows (text_code, carrier_identity_match, photo_id, callback)",
+      "level 4 set [keypad_knowledge]: level 2 and above need a factor bound to the current caller (text_code, photo_id, callback); carrier_identity_match only corroborates the record",
       "level 1 is defined twice",
       "level 1 has no factor sets",
       "level 2 has an empty factor set",
@@ -75,7 +75,7 @@ describe("validatePolicy", () => {
       "level 1 set [caller_id]: unknown factor caller_id",
       "level 2 set [keypad_knowledge, keypad_knowledge]: a factor is repeated",
       "level 2 set [keypad_knowledge, keypad_knowledge]: level 2 and above need two different factors",
-      "level 2 set [keypad_knowledge, keypad_knowledge]: level 2 and above need a factor that is not something the caller knows (text_code, carrier_identity_match, photo_id, callback)",
+      "level 2 set [keypad_knowledge, keypad_knowledge]: level 2 and above need a factor bound to the current caller (text_code, photo_id, callback); carrier_identity_match only corroborates the record",
       "level 2 set [photo_id]: level 2 and above need two different factors",
       "level 3 set [keypad_knowledge, text_code]: level 3 needs photo_id",
     ]);
@@ -107,8 +107,17 @@ describe("validatePolicy", () => {
 describe("validatePolicy: the review's hostile cases", () => {
   it("refuses level 2 from two things the caller knows (keypad and PIN)", () => {
     assert.deepEqual(validatePolicy(policy({ levels: [{ level: 1, anyOf: [["keypad_knowledge"]] }, { level: 2, anyOf: [["keypad_knowledge", "pin"]] }] })), [
-      "level 2 set [keypad_knowledge, pin]: level 2 and above need a factor that is not something the caller knows (text_code, carrier_identity_match, photo_id, callback)",
+      "level 2 set [keypad_knowledge, pin]: level 2 and above need a factor bound to the current caller (text_code, photo_id, callback); carrier_identity_match only corroborates the record",
     ]);
+  });
+
+  it("refuses a carrier subscriber match as the only non-knowledge evidence at level 2", () => {
+    const unsafe = policy({ levels: [{ level: 1, anyOf: [["keypad_knowledge"]] }, { level: 2, anyOf: [["keypad_knowledge", "carrier_identity_match"]] }] });
+    assert.deepEqual(validatePolicy(unsafe), [
+      "level 2 set [keypad_knowledge, carrier_identity_match]: level 2 and above need a factor bound to the current caller (text_code, photo_id, callback); carrier_identity_match only corroborates the record",
+    ]);
+    assert.equal(evaluateAssurance(unsafe, pass("keypad_knowledge", "carrier_identity_match"), null).level, 1, "the evaluator fails closed on an unvalidated policy");
+    assert.deepEqual(validatePolicy(policy({ levels: [{ level: 2, anyOf: [["keypad_knowledge", "carrier_identity_match", "text_code"]] }] })), []);
   });
 
   it("holds money scopes at level 2 whatever they are called, and refuses a scope with no class", () => {
@@ -156,7 +165,7 @@ describe("validatePolicy: the review's hostile cases", () => {
         "levels[0] must be { level, anyOf: [[factor, ...], ...] }",
         "levels[1] must be { level, anyOf: [[factor, ...], ...] }",
         "level 2 set [pin]: level 2 and above need two different factors",
-        "level 2 set [pin]: level 2 and above need a factor that is not something the caller knows (text_code, carrier_identity_match, photo_id, callback)",
+        "level 2 set [pin]: level 2 and above need a factor bound to the current caller (text_code, photo_id, callback); carrier_identity_match only corroborates the record",
         "scope payment.request is money, and below its floor of level 2",
         "keypadFields must be a list of field names",
         "maxKeypadAttemptsPerCall must be an integer from 1 to 5",
@@ -255,7 +264,7 @@ describe("evaluateAssurance", () => {
 
   it("reaches the highest level whose factor set has passed", () => {
     assert.equal(evaluateAssurance(p, pass("keypad_knowledge"), null).level, 1);
-    assert.equal(evaluateAssurance(p, pass("keypad_knowledge", "carrier_identity_match"), null).level, 2);
+    assert.equal(evaluateAssurance(p, pass("keypad_knowledge", "carrier_identity_match"), null).level, 1, "subscriber data does not authenticate the caller");
     assert.equal(evaluateAssurance(p, pass("keypad_knowledge", "text_code"), clean).level, 2);
     const strong = evaluateAssurance(p, pass("photo_id", "keypad_knowledge"), null);
     assert.deepEqual(strong, { level: 3, counted: ["keypad_knowledge", "photo_id"], discounted: [] });

@@ -204,9 +204,9 @@ of its sets has passed. `validatePolicy(policy, knownFactors)` refuses:
 - at level 3, a set without `photo_id`;
 - a set made only of possession of the number on file (`text_code`, `callback`): `[text_code]`,
   `[callback]` and `[text_code, callback]` are refused at every level;
-- a set at level 2 or 3 made only of things the caller knows: it needs `text_code`,
-  `carrier_identity_match`, `photo_id` or `callback` (keypad knowledge, the PIN, spoken answers and
-  plug-ins are knowledge);
+- a set at level 2 or 3 without evidence bound to the current caller: it needs `text_code`,
+  `photo_id` or `callback` (keypad knowledge, the PIN, spoken answers and plug-ins are knowledge;
+  `carrier_identity_match` only corroborates subscriber data for the number on file);
 - a scope with no class, or below its class's floor. A scope's class is the strictest of what its
   name implies (`payment.`, `payout.`, `refund.`, `transfer.`, `charge.`: money; `contact.`:
   contact; `entry.`, `access.`: access; `status.`, `intake.`: none), what an installed module's
@@ -230,8 +230,9 @@ of its sets has passed. `validatePolicy(policy, knownFactors)` refuses:
 
 It checks every part in one pass: a malformed part is reported and the others are still checked.
 
-The default policy: level 1 is keypad knowledge; level 2 is keypad plus a trusted texted code, or
-keypad plus carrier identity match, or a PIN plus a texted code; level 3 is keypad plus photo ID.
+The default policy: level 1 is keypad knowledge; level 2 is keypad plus a trusted texted code, or a
+PIN plus a texted code; level 3 is keypad plus photo ID. A carrier identity match may corroborate a
+set or govern whether a number-possession factor is trusted, but never supplies caller-bound proof.
 Scopes: `status.read` 1, `intake.file` 1, `payment.request` 2, `contact.update` 3, `payout.update`
 3. Two keypad attempts per call. With a carrier answer, a texted code or a callback counts only
 when the answer covered SIM changes (`simSwapChecked`) and reported no SIM change in the last 72
@@ -993,7 +994,7 @@ A second PIN that an owner made to call under pressure enters instead of the PIN
 A host that runs a sign-in on one engine call (an owner keying the PIN on the business's line) and
 then a flow on another engine call of the same phone call can carry the PIN factor across, once,
 instead of asking for the PIN again. The PIN factor only: every other factor the second call's
-policy asks for (a texted code, a carrier match) is still needed there, so under the default policy
+policy asks for (a texted code, for example) is still needed there, so under the default policy
 a reused PIN reaches level 2 only with a texted code (`[pin, text_code]`), as a keyed one does.
 
 - Settings: Badge's `pin.reuse: {maxAgeSeconds}` (30 to 300) turns reuse on for the calls this
