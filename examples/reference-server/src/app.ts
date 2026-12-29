@@ -138,6 +138,12 @@ export interface ReferenceServerOptions {
      * refused (503, `retry-after`) before it spends its link; a kept outcome is never dropped early.
      */
     keptMax?: number;
+    /**
+     * How many uploads may read or retain request bodies at once, from 1 through 4. Default 4.
+     * When it is full, a new upload is drained and refused (503, `retry-after`) before its body is
+     * buffered or its link is spent.
+     */
+    activeMax?: number;
   };
   /** The host's own security.txt. No route when absent: there is no default. */
   securityTxt?: SecurityTxtSettings;
@@ -815,54 +821,72 @@ export function createReferenceServer(options: ReferenceServerOptions): Server {
     lang: PageLocale | undefined,
   ): Promise<Page> {
     const context = { workspaceId: options.engine.workspaceId, documents: uploads.documents, clock: options.clock };
+    const key = sha256Hex(token);
     if (method === "POST") {
-      const kept = keptUpload(sha256Hex(token));
-      if (kept !== undefined) return keptUploadPage(kept, lang ?? kept.locale);
+      const kept = keptUpload(key);
+      if (kept !== undefined) {
+        req.resume();
+        return keptUploadPage(kept, lang ?? kept.locale);
+      }
     }
     const link = await openUploadLink(token, context);
     if (link === null) return uploadPage(410, lang ?? "en", "link_not_usable", null);
     // The upload page is in English and French: a Spanish link (#122) gets the English page.
     const locale: PageLocale = lang ?? (Object.hasOwn(PAGE_TEXT, link.locale) ? (link.locale as PageLocale) : "en");
     if (method === "GET") return uploadPage(200, locale, null, link);
-    let body: Buffer;
-    try {
-      body = await readBytes(req, link.maxBytes + MULTIPART_OVERHEAD_BYTES);
-    } catch (error) {
-      if (error instanceof HttpError && error.status === 413) return uploadPage(413, locale, "too_large", link);
-      throw error;
-    }
-    const file = filePart(body, req.headers["content-type"] ?? "");
-    if (file === null) return uploadPage(400, locale, "empty", link);
-    // Checked again: another upload on this link may have started while this body arrived.
-    const key = sha256Hex(token);
+    // `openUploadLink` awaits the store, so another request may have reserved this token while it
+    // was checked. Reserve it now, synchronously, before this request attaches body listeners.
     const started = keptUpload(key);
-    if (started !== undefined) return keptUploadPage(started, lang ?? started.locale);
-    const kept: KeptUpload = { expires: Date.parse(link.expiresAt), locale, result: null };
-    // No room: refused before the link is claimed, so it is left unspent and nothing is scanned.
-    const full = keepUpload(key, kept);
-    if (full !== null) return { ...uploadPage(503, locale, "busy", link), headers: { "retry-after": String(full) } };
-    let result: UploadResult;
-    try {
-      result = await acceptUpload({ token, contentType: file.contentType, bytes: file.bytes }, { ...context, ids: uploads.ids ?? randomIds, scanner: uploads.scanner });
-    } catch (error) {
-      forgetUpload(key, kept);
-      throw error;
+    if (started !== undefined) {
+      req.resume();
+      return keptUploadPage(started, lang ?? started.locale);
     }
-    // Kept only when this upload spent the link: it was stored, or the scanner refused or failed it.
-    // Kept even when the deadline has answered already, so the client's retry learns the outcome.
-    if (result.ok || result.reason === "scan_refused" || result.reason === "scan_failed") kept.result = result;
-    else forgetUpload(key, kept);
-    return uploadResultPage(result, locale, link);
+    if (activeUploads >= activeMax) {
+      req.resume();
+      return { ...uploadPage(503, locale, "busy", link), headers: { "retry-after": "1" } };
+    }
+    const kept: KeptUpload = { expires: Date.parse(link.expiresAt), locale, result: null };
+    // No room: drained before the body is buffered or the link is claimed, so it stays reusable.
+    const full = keepUpload(key, kept);
+    if (full !== null) {
+      req.resume();
+      return { ...uploadPage(503, locale, "busy", link), headers: { "retry-after": String(full) } };
+    }
+    activeUploads += 1;
+    let retain = false;
+    try {
+      let body: Buffer;
+      try {
+        body = await readBytes(req, link.maxBytes + MULTIPART_OVERHEAD_BYTES);
+      } catch (error) {
+        if (error instanceof HttpError && error.status === 413) return uploadPage(413, locale, "too_large", link);
+        throw error;
+      }
+      const file = filePart(body, req.headers["content-type"] ?? "");
+      if (file === null) return uploadPage(400, locale, "empty", link);
+      const result = await acceptUpload({ token, contentType: file.contentType, bytes: file.bytes }, { ...context, ids: uploads.ids ?? randomIds, scanner: uploads.scanner });
+      // Kept only when this upload spent the link: it was stored, or the scanner refused or failed it.
+      // Kept even when the deadline has answered already, so the client's retry learns the outcome.
+      retain = result.ok || result.reason === "scan_refused" || result.reason === "scan_failed";
+      if (retain) kept.result = result;
+      return uploadResultPage(result, locale, link);
+    } finally {
+      activeUploads -= 1;
+      if (!retain) forgetUpload(key, kept);
+    }
   }
 
   /**
-   * The outcome of each upload that spent its link, by the token's hash, until the link would have
-   * expired: an upload can outlast the deadline after its link is spent, and the client's retry
-   * with the same link then gets that outcome, not "link used". `result` is null while the upload
-   * still runs. At most `keptMax` at once.
+   * A reservation or spent-link outcome by token hash, until the link would have expired. The
+   * reservation is installed before its body is read; `result` stays null while the upload runs.
+   * After the link is spent, a retry gets its outcome instead of "link used". At most `keptMax`
+   * reservations and outcomes exist at once.
    */
   const keptMax = options.uploads === undefined ? KEPT_UPLOADS_MAX : wholeFrom1("uploads.keptMax", options.uploads.keptMax ?? KEPT_UPLOADS_MAX);
+  const activeMax =
+    options.uploads === undefined ? ACTIVE_UPLOADS_MAX : wholeFrom1("uploads.activeMax", options.uploads.activeMax ?? ACTIVE_UPLOADS_MAX, ACTIVE_UPLOADS_MAX);
   const keptUploads = new Map<string, KeptUpload>();
+  let activeUploads = 0;
 
   function keptUpload(key: string): KeptUpload | undefined {
     const kept = keptUploads.get(key);
@@ -1315,7 +1339,7 @@ function readBytes(req: IncomingMessage, max: number): Promise<Buffer> {
   });
 }
 
-/** An upload that spent its link: its outcome, null while it runs, kept until the link's expiry. */
+/** An upload reserved before its body is read: its spent-link outcome, or null while it runs. */
 interface KeptUpload {
   expires: number;
   locale: PageLocale;
@@ -1324,6 +1348,9 @@ interface KeptUpload {
 
 /** Kept outcomes at once by default; a link lives 30 minutes, so this is a rate of uploads, not a total. */
 const KEPT_UPLOADS_MAX = 10_000;
+
+/** Uploads allowed to retain their independently capped request bodies at once. */
+const ACTIVE_UPLOADS_MAX = 4;
 
 /** The page for an upload's result: a spent link shows no form. */
 function uploadResultPage(result: UploadResult, locale: PageLocale, link: { allowedTypes: DocumentType[]; maxBytes: number } | null): Page {

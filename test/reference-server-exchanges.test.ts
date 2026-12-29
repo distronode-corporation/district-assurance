@@ -45,29 +45,44 @@ const statuses = (answer: string) => [...answer.matchAll(/HTTP\/1\.1 (\d{3}) /g)
 describe("an upload that outlasts its deadline", () => {
   const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
 
-  async function setup(ctx: TestContext) {
+  async function setup(ctx: TestContext, limits: { activeMax?: number; timeoutMs?: number } = {}) {
     const t = createTestEngine();
     const documents = new MemoryDocumentStore();
     await t.records.putIntakeRecord({ recordId: "rec_1", workspaceId: t.engine.workspaceId, callId: "call_1", subjectKey: null, formId: "f", formVersion: "1", values: {}, digest: "0".repeat(64), confirmedBy: "voice", confirmedAt: "2026-01-01T00:00:00.000Z" });
     await t.records.confirmIntakeRecord(t.engine.workspaceId, "rec_1");
     let scans = 0;
     let finish: () => void = () => undefined;
+    const entries: Array<PromiseWithResolvers<void>> = [];
+    const entry = (i: number) => (entries[i] ??= Promise.withResolvers<void>());
     const scanner = {
       scan: () => {
-        scans += 1;
-        return new Promise<{ clean: boolean }>((resolve) => (finish = () => resolve({ clean: true })));
+        const entered = entry(scans++);
+        return new Promise<{ clean: boolean }>((resolve) => {
+          finish = () => resolve({ clean: true });
+          entered.resolve();
+        });
       },
     };
     const logs: RequestLog[] = [];
-    const s = await serve(ctx, { uploads: { documents, scanner, ids: t.ids }, timeoutMs: 100, log: (e) => logs.push(e) }, t);
-    const { token } = await createUploadLink({ callId: "call_1", recordId: "rec_1" }, { workspaceId: t.engine.workspaceId, documents, clock: t.clock, records: t.records });
-    const send = async () => {
+    const s = await serve(
+      ctx,
+      {
+        uploads: { documents, scanner, ids: t.ids, ...(limits.activeMax === undefined ? {} : { activeMax: limits.activeMax }) },
+        timeoutMs: limits.timeoutMs ?? 100,
+        log: (e) => logs.push(e),
+      },
+      t,
+    );
+    const link = async () =>
+      (await createUploadLink({ callId: "call_1", recordId: "rec_1" }, { workspaceId: t.engine.workspaceId, documents, clock: t.clock, records: t.records })).token;
+    const token = await link();
+    const send = async (selected = token) => {
       const body = new FormData();
       body.append("file", new Blob([JPEG], { type: "image/jpeg" }), "photo.jpg");
-      const res = await fetch(`${s.base}/u/${token}`, { method: "POST", body });
+      const res = await fetch(`${s.base}/u/${selected}`, { method: "POST", body });
       return { status: res.status, retryAfter: res.headers.get("retry-after"), html: await res.text() };
     };
-    return { t, documents, send, finish: () => finish(), scans: () => scans, logs };
+    return { t, documents, token, port: s.port, link, send, finish: () => finish(), entered: (i: number) => entry(i).promise, scans: () => scans, logs };
   }
 
   it("answers a retry with the same link the outcome it kept: 201 and the same document", async (ctx) => {
@@ -100,6 +115,57 @@ describe("an upload that outlasts its deadline", () => {
     await sleep(50);
     assert.equal((await u.send()).status, 201);
     assert.equal(u.documents.documents().length, 1);
+  });
+
+  it("reserves a token before its first body completes, so a concurrent body is only drained", async (ctx) => {
+    const u = await setup(ctx, { timeoutMs: 10_000 });
+    const opened = Promise.withResolvers<void>();
+    const getUploadLink = u.documents.getUploadLink.bind(u.documents);
+    u.documents.getUploadLink = async (workspaceId, tokenHash) => {
+      const found = await getUploadLink(workspaceId, tokenHash);
+      opened.resolve();
+      return found;
+    };
+    const socket = connect(u.port, "127.0.0.1");
+    socket.on("error", () => undefined);
+    await new Promise<void>((resolve) => socket.once("connect", resolve));
+    socket.write(
+      [
+        `POST /u/${u.token} HTTP/1.1`,
+        "host: 127.0.0.1",
+        "content-type: multipart/form-data; boundary=hold",
+        "content-length: 1024",
+        "connection: close",
+        "",
+        '--hold\r\ncontent-disposition: form-data; name="file"; filename="photo.jpg"\r\ncontent-type: image/jpeg\r\n\r\n',
+      ].join("\r\n"),
+    );
+    await opened.promise;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const during = await u.send();
+    assert.deepEqual([during.status, during.retryAfter], [503, "10"]);
+    assert.match(during.html, /still being checked/);
+    assert.equal(u.scans(), 0, "the competing body never reaches the scanner");
+    socket.destroy();
+  });
+
+  it("bounds active uploads across tokens and leaves a refused link reusable", async (ctx) => {
+    const u = await setup(ctx, { activeMax: 1, timeoutMs: 1000 });
+    const second = await u.link();
+    const first = u.send();
+    await u.entered(0);
+    const refused = await u.send(second);
+    assert.deepEqual([refused.status, refused.retryAfter], [503, "1"]);
+    assert.match(refused.html, /cannot take your document right now/);
+    assert.match(refused.html, /<form/, "the capacity refusal leaves the second link usable");
+    assert.equal(u.scans(), 1, "only the admitted upload reaches the scanner");
+    u.finish();
+    assert.equal((await first).status, 201);
+    const retried = u.send(second);
+    await u.entered(1);
+    u.finish();
+    assert.equal((await retried).status, 201);
+    assert.equal(u.documents.documents().length, 2);
   });
 
   it("answers a retry after the link's lifetime with the refusal any used link gets", async (ctx) => {
@@ -244,6 +310,12 @@ describe("a full store of kept upload outcomes", () => {
       assert.throws(
         () => createReferenceServer({ engine: t.engine, stripeSecrets: { identity: [], payments: [] }, clock: t.clock, uploads: { documents: new MemoryDocumentStore(), scanner: { scan: async () => ({ clean: true }) }, keptMax } }),
         /uploads.keptMax must be a whole number from 1/,
+      );
+    }
+    for (const activeMax of [0, -1, 1.5, 5, Number.NaN]) {
+      assert.throws(
+        () => createReferenceServer({ engine: t.engine, stripeSecrets: { identity: [], payments: [] }, clock: t.clock, uploads: { documents: new MemoryDocumentStore(), scanner: { scan: async () => ({ clean: true }) }, activeMax } }),
+        /uploads.activeMax must be a whole number from 1/,
       );
     }
   });
