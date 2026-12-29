@@ -368,7 +368,7 @@ Each adapter is an interface that `district-assurance` exports. The first column
 `keyPairSigner` makes a `ReceiptSigner`. Each of the three signers needs its own key and key id.
 
 No module needs these four. `notifier` (`Notifier`) is told of locks, best effort and at most 20
-an hour per workspace and kind; the ledger has every lock. `consents` (`ConsentStore`) lets
+an hour per workspace and kind; the ledger records the `verification.locked` events. `consents` (`ConsentStore`) lets
 `revokeConsent` work. `anchor` (`Anchor`) is for `anchorLedger`. `documents`
 (`DocumentStore`) lets a subject's export and erasure cover uploaded documents.
 

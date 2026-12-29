@@ -28,7 +28,7 @@
     "Import only from the entry points `district-assurance`, `district-assurance/testing`, `district-assurance/stripe` and `district-assurance/carrier`.",
     "Call the engine from host code: keypad events, tool handlers and webhook routes. The model never calls it and never sees the values it compares. Run a protected action only after `await engine.authorize(callId, scope)` returns true.",
     "Run `validateConfig(config, registry)` when a FlowConfig is saved; it returns every problem and does not throw. `createEngine` throws a `ConfigError` on any problem.",
-    "To validate a FlowConfig where no engine runs, build the registry with `new ModuleRegistry({ modules: builtInModules(), adapters: [...] })`: an adapter you leave out is reported as missing.",
+    "To validate a FlowConfig where no engine runs, build the registry with `new ModuleRegistry({ modules: builtInModules(), adapters: [...], capabilities })`, with the engine's own adapters and what they declare. Without `capabilities` that is not checked.",
     "Do not set money movement, contact changes or access below level 2: the config is refused. Level 2 and above also need a factor that is not something the caller knows, so keypad knowledge or a PIN alone is not enough.",
     "Caller ID is never a factor, and no factor plug-in may take one. Do not treat a calling number that matches the record as proof of identity.",
     "The package has no production storage. Use the in-memory adapters and the fakes in `district-assurance/testing` for tests and demos, write durable adapters for a real host, and run `sessionStoreContract` against your session store.",
