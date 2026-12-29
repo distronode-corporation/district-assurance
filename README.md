@@ -337,6 +337,46 @@ the mode it is built for), and a client of the other mode would create the sessi
 the adapter refuses the answer. Your host keeps the accounts, the keys,
 the rate limits and the country policy (SPEC sections 31 and 32).
 
+### The adapters a host writes
+
+Each adapter is an interface that `district-assurance` exports. The first column is its name in
+`adapters`. Write only the ones your config needs: a config that needs a missing one is refused.
+
+| Name | Interface | Needed by |
+|---|---|---|
+| `ledger` | `AuditLedger` | every engine. `MemoryAuditLedger` ships |
+| `sessions` | `SessionStore` | every engine. Without one the engine uses a `MemorySessionStore` |
+| `records` | `RecordStore` | Badge and Dossier |
+| `counters` | `AttemptCounters` | Badge with a factor the caller enters (`keypad_knowledge`, `pin`, `spoken_knowledge` or a plug-in) or `callback`, and any flow that needs a money, contact or access scope |
+| `carrier` | `CarrierSignals` | Badge with `carrier_identity_match` |
+| `identity` | `IdentityProvider` | Badge with `photo_id` |
+| `codes` | `CodeStore` | Badge with `text_code` |
+| `dialer` | `CallbackDialer` | Badge with `callback` |
+| `pinVerifier` | `PinVerifier` | Badge with the `pin` factor in `verifier` mode |
+| `duressNotifier` | `DuressNotifier` | Badge with the `pin` factor and `pin.duress` |
+| `messages` | `MessageSender` | Paylink, Badge with `photo_id` or `text_code`, a `trace.receipt` step with `textLink`, and any step that changes contact details |
+| `fieldCipher` | `FieldCipher` | Dossier when a form has a sensitive field |
+| `payments` | `PaymentLinks` | Paylink. `StripeCheckoutLinks` ships in `district-assurance/stripe` |
+| `emails` | `EmailSender` | Paylink or Trace with `email` in its `channels` |
+| `amounts` | `AmountSource` | a `paylink.request` step with an `amountRef` |
+| `savedCards` | `SavedCards` | Paylink with `savedCardCharges` on |
+| `signer` | `ReceiptSigner` | Trace, unless `receipts` is `false`, and every `trace.receipt` step |
+| `access` | `AccessController`, by name | Gate. `webhookRelay` and the Seam, Kisi and Verkada adapters ship |
+| `accessSigner` | `ReceiptSigner` | Gate |
+| `stepUpSigner` | `ReceiptSigner` | Step-up |
+
+`keyPairSigner` makes a `ReceiptSigner`. Each of the three signers needs its own key and key id.
+
+No module needs these four. `notifier` (`Notifier`) is told of each lock. `consents`
+(`ConsentStore`) lets `revokeConsent` work. `anchor` (`Anchor`) is for `anchorLedger`. `documents`
+(`DocumentStore`) lets a subject's export and erasure cover uploaded documents.
+
+Three more interfaces are passed to a function, not in `adapters`: `RecordDelivery` to
+`deliverRecord`, `DocumentScanner` to `acceptUpload`, and `AccessCodeStore` to `accessCodes`.
+
+`district-assurance/testing` also has contract suites for your own `AuditLedger`, `RecordStore`,
+`AttemptCounters` and `CodeStore`.
+
 ## The reference server
 
 `examples/reference-server/` is a small `node:http` server around one engine:
