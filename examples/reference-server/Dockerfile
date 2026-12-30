@@ -15,7 +15,7 @@
 #
 # Node.js runs the TypeScript sources directly and the server has no runtime dependencies, so
 # there is no install and no build step: the image is Node.js plus the sources it imports.
-FROM node:24.23.0-alpine3.24@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c
+FROM node:24.24.0-alpine3.24@sha256:0a86784c21bbebb1d901d01fcfb06659da580c0d7e81a712d93e4fa2fb3a89f0
 
 WORKDIR /app
 # Owned by root and read-only to the server's user: it writes nothing there (its stores are in
