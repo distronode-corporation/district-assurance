@@ -224,9 +224,12 @@ go through quietly now refuse with a clear error; each is listed below with what
   card number read that way is removed whole. Digits are still not joined across words such as
   "and", so amounts and references read side by side stay apart.
 - **The amount a caller hears is the amount Stripe charges, in every currency.** The read-back, the
-  payment text and email, and the receipt page showed some currencies, such as ISK, HUF and UGX,
-  100 times too high. They now use Stripe's decimals, and an ISK or UGX amount that does not end in
-  00 is refused, because Stripe cannot charge a fraction of them (#240).
+  payment text and email, and the receipt page showed some currencies, such as ISK, HUF, UGX, COP
+  and IDR, 100 times too high. They now use the decimals Stripe charges in. A currency the engine
+  does not know the decimals of is refused, and so is an amount the currency does not allow: ISK,
+  HUF, TWD and UGX amounts must end in 00, and BHD, JOD, KWD, OMR and TND amounts in 0. A config
+  with such a step passed before and is now reported when it is checked; SPEC.md, section 14, has
+  the list (#240).
 - **A flow with a missing step is refused when the config is checked.** `validateConfig` and
   `configProblems` now report a `steps` list with a hole, which a host's own JavaScript can make
   (JSON cannot). Such a config used to pass, and every start of that flow then threw a

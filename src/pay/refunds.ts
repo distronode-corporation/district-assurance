@@ -23,6 +23,7 @@ import type { PaymentRefundRequest } from "../core/adapters.ts";
 import { EngineError } from "../core/errors.ts";
 import type { CallDraft, EngineRuntime } from "../core/runtime.ts";
 import { isObject } from "../core/shape.ts";
+import { currencyRule } from "./currency.ts";
 import { PAYLINK, paymentIntentRef, type PaylinkSlice } from "./paylink.ts";
 import type { PaymentRequest } from "./payment.ts";
 
@@ -203,6 +204,9 @@ export async function refundPayment(rt: EngineRuntime, input: RefundInput): Prom
     if (left === 0) throw new EngineError("precondition_failed", "the payment is refunded in full");
     const amountMinor = asked ?? left;
     if (amountMinor > left) throw new EngineError("invalid_input", "the refunds would add up to more than was paid");
+    // All that is left can always go back, and so can part of a payment in a currency taken before the table.
+    const step = currencyRule(payment.currency)?.step ?? 1;
+    if (amountMinor !== left && amountMinor % step !== 0) throw new EngineError("invalid_input", `amountMinor must be a multiple of ${step} in ${payment.currency}`);
     const refund: RefundRecord = { refundId: rt.ids.next("ref"), amountMinor, reason, status: "requested", providerRef: null, requestedAt: rt.now(), settledAt: null };
     refunds.push(refund);
     return { refund, payment, sequence: refunds.length };

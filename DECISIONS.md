@@ -768,3 +768,17 @@ OpenSSF Baseline: each contribution records its author's statement that they may
 the licence. The alternatives were a contributor licence agreement, which asks more of a
 contributor and needs a signing service, and no record at all, which the Baseline does not accept.
 **Revisit** if the organization's rule changes.
+
+## ADR-42. Currencies come from a table in the code, and one that is not in it is refused
+
+**Decided.** `src/pay/currency.ts` lists every currency the engine takes, with the decimals Stripe
+charges it in and the smallest step of an amount. The checks, the read-back, the texts and emails
+and `formatAmount` read it. A currency that is not listed is refused, although 1.0 took any three
+letters (#240).
+**Why.** `Intl` gives ISK, HUF, COP and others no decimals while Stripe charges them with two, so a
+caller confirmed 100 times the amount charged. A default of two decimals for unlisted codes would
+keep the same mistake for a currency with none or three, unseen until someone pays. HUF and TWD can
+be charged in fractions but only paid out whole, so they are held to whole amounts like ISK and UGX.
+**Alternatives.** Refusing only the currencies where `Intl` and Stripe differ (loses ISK and HUF for
+no gain), or asking the payments adapter for the decimals (a new adapter method for one table).
+**Revisit** when a payments adapter for another provider counts an amount in other units.

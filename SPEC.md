@@ -2099,7 +2099,7 @@ every read-back, text, email and receipt page shows it with that unit's decimals
 - two decimals: every other currency in the table.
 
 A currency that is not in the table, and an amount that is not a multiple of its currency's step,
-are refused when they are validated (`pay.currency` and `pay.amount_step` in a config,
+are refused when they are validated (`pay.currency_unknown` and `pay.amount_step` in a config,
 `invalid_input` on a call), before anything is said, texted or charged. A partial refund keeps to
 the same step, unless it is all that is left; a payment in a currency no longer in the table can
 still be refunded. `formatAmount` throws `invalid_input` for a currency that is not in the table.
