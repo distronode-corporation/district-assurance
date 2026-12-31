@@ -91,6 +91,10 @@ go through quietly now refuse with a clear error; each is listed below with what
 
 ### Changed
 
+- **Development tools: minimatch 11.0.26 and glob 15.0.14.** They come with c8, which measures the
+  test coverage. The package installs neither, so nothing changes for anyone who uses it.
+- **Checks on `main` run on Linux and Windows.** Pull requests, the merge queue and releases still
+  run on macOS too.
 - **The README shows the OpenSSF Baseline badge.** It sits right after the OpenSSF Best
   Practices badge and links to the same project page (#237).
 - **Contributions carry a sign-off, and the security timeline is written down.** Commits in a
@@ -175,6 +179,14 @@ go through quietly now refuse with a clear error; each is listed below with what
 
 ### Fixed
 
+- **The reference server reads one upload of a link at a time.** Two uploads on the same upload
+  link were both read into memory, and only then was the second one turned away. The second now
+  gets its answer (503, try again) before its file is read. At most 8 uploads run at once
+  (`uploads.activeMax`); one more gets a 503 and can use its link later.
+- **The demo UI stays quick however many runs it has served.** Every view of a run read and checked
+  the ledger of all runs again. Each entry is now read once for the chain and once for a run. One
+  visitor can start 500 calls and all visitors together 5,000 before the server has to be
+  restarted; the first step of a run after that answers 429 (`demo_full`).
 - **A dispute outcome with a malformed account is refused.** `applyDisputeOutcome` now throws
   `invalid_input` when `account` is given and is not text, `null` included, as `applyRefundOutcome`
   already did. It used to answer `{applied: false}`, so a host that sent `null` for a platform
