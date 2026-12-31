@@ -14,7 +14,7 @@ import { createReferenceServer } from "../examples/reference-server/src/app.ts";
 import { DemoRuns, type RunView, type StartedRun } from "../examples/reference-server/src/demo-runs.ts";
 import { SCRIPTS, createDemoWorld, demoWebhookSecret } from "../examples/reference-server/src/script.ts";
 import { createUi, type Ui } from "../examples/reference-server/src/ui.ts";
-import { signStripePayload } from "../src/index.ts";
+import { signStripePayload, type AuditEntry } from "../src/index.ts";
 
 const PUBLIC = "https://demo.example.test";
 /** The signing secrets the demo published before #204, which anyone could sign with. */
@@ -228,8 +228,8 @@ describe("the demo UI's runs (#205)", () => {
     }
   });
 
-  it("says so when the ledger is shorter than what was checked, or ends in another entry", async () => {
-    for (const how of ["shorter", "another"] as const) {
+  it("says so when the ledger is shorter than what was checked, or ends in another entry, and shows what it holds now", async () => {
+    for (const how of ["shorter", "another", "restored"] as const) {
       const world = createDemoWorld();
       try {
         const runs = new DemoRuns(world);
@@ -240,16 +240,22 @@ describe("the demo UI's runs (#205)", () => {
         const checked = (await world.ledger.head()).seq;
         assert.deepEqual(stepped.view.chain, { ok: true, entries: checked });
         assert.ok(stepped.view.ledger.length > 1);
-        // As after a restore from an older copy: the ledger ends one entry earlier, or has another last entry.
+        // As after a restore from another copy: the ledger ends one entry earlier, has another last
+        // entry, or has as many entries as before and all of this run's are others.
         const list = world.ledger.list.bind(world.ledger);
-        const kept = how === "shorter" ? (await list()).slice(0, -1) : (await list()).map((e) => (e.seq === checked ? { ...e, hash: "0".repeat(64) } : e));
+        const { callId } = stepped.view;
+        const kept = {
+          shorter: (all: AuditEntry[]) => all.slice(0, -1),
+          another: (all: AuditEntry[]) => all.map((e) => (e.seq === checked ? { ...e, hash: "0".repeat(64) } : e)),
+          restored: (all: AuditEntry[]) => all.map((e) => (e.callId === callId ? { ...e, detail: { restored: true }, hash: "1".repeat(64) } : e)),
+        }[how](await list());
         world.ledger.list = async (from?: number, limit?: number) => kept.filter((e) => e.seq >= (from ?? 1)).slice(0, limit);
         world.ledger.head = async () => ({ seq: kept.at(-1)!.seq, hash: kept.at(-1)!.hash });
         for (let i = 0; i < 2; i++) {
           const seen = await runs.view(run.runId, run.runKey);
           assert.ok(seen.ok);
           assert.deepEqual(seen.view.chain, { ok: false, entries: checked }, how);
-          assert.equal(seen.view.ledger.at(-1)!.seq, kept.at(-1)!.seq, "the run shows no entry the ledger no longer holds");
+          assert.deepEqual(seen.view.ledger, kept.filter((e) => e.callId === callId), `${how}: the run shows the entries the ledger holds now`);
         }
       } finally {
         await world.close();
@@ -401,17 +407,23 @@ describe("the demo UI's runs (#205)", () => {
     await says(/^Step 1 of/);
     page.fire("pick", "submit");
     await says(/^Run started: entry/);
+    const stepButtons = () => ["next", "rest"].map((id) => page.element(id).disabled);
+    assert.deepEqual(stepButtons(), [false, false]);
     fetched.length = 0;
     page.fire("next", "click");
     await says(/^This run cannot start: the demo has started as many calls as it allows/);
     assert.doesNotMatch(announced.textContent, /demo_full|Something went wrong/);
     assert.equal(fetched.length, 1, "nothing ran, so there is nothing to read back");
+    assert.deepEqual(stepButtons(), [true, true], "and no step to try again");
+    await page.fire("rest", "click");
+    assert.equal(fetched.length, 1);
   });
 });
 
 /** An element for public/app.js: it keeps its text, its children and its listeners. */
 class FakeElement {
   textContent = "";
+  disabled = false;
   children: unknown[] = [];
   readonly listeners = new Map<string, (event: unknown) => unknown>();
   append(...nodes: unknown[]): void {

@@ -304,7 +304,8 @@ async function step() {
     return true;
   } catch (error) {
     if (error instanceof Error && error.message === "demo_full") {
-      // Nothing ran, and trying again cannot help until the server is restarted.
+      // Nothing ran, and trying again cannot help until the server is restarted: no more steps.
+      if (current !== null) current.done = true;
       announce("This run cannot start: the demo has started as many calls as it allows, for you or for everyone. It starts calls again once its server is restarted.");
       return false;
     }

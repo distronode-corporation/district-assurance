@@ -14,7 +14,7 @@
 //
 // Every call stays in the shared ledger after its run is gone, so the process starts a limited
 // number of calls, for each visitor and in total, and a view asks for the entries written since the
-// last one, not for the whole ledger every time.
+// last one, not for the whole ledger every time. Once the chain is broken, it asks for all of them.
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 
 import { EngineError, verifyChain, type AuditEntry, type FlowPosition, type SessionState } from "../../../src/index.ts";
@@ -255,7 +255,7 @@ export class DemoRuns {
 
   /**
    * This run's call's entries up to `end`, where the ledger ended when its chain was checked; asks
-   * only for what was written since the run's last view.
+   * only for what was written since the run's last view, while the chain is intact.
    */
   async #entries(run: Run, callId: string, end: number): Promise<AuditEntry[]> {
     if (end < run.readTo) {
@@ -278,6 +278,11 @@ export class DemoRuns {
     const state = callId === null ? null : await engine.state(callId);
     const position = callId === null ? null : await engine.flowPosition(callId);
     const { chain, end } = await this.#checkChain();
+    if (!chain.ok) {
+      // The ledger may hold other entries now, as many as before: show the ones it holds.
+      run.entries = [];
+      run.readTo = 0;
+    }
     return {
       runId: run.runId,
       ...this.#describe(run.flow),

@@ -71,7 +71,8 @@ How the page is kept small and safe:
   server is restarted. Behind a proxy without a `TRUST_PROXY_*` setting all visitors count as one.
 - A view checks the ledger entries written since the last check, and that the ledger still ends
   where the checked entries end; an entry checked before is not checked again. The ledger kept in
-  memory still goes through its whole array to select the new ones.
+  memory still goes through its whole array to select the new ones. Once the chain is broken, each
+  view reads the run's entries from the ledger again, so it shows the ones the ledger holds now.
 - The sample receiver of record deliveries (`POST /webhooks/records`) keeps the idempotency keys it
   has received in memory only, so a restart forgets them and a redelivered record is applied again.
   A real receiver must store them durably, and mark a key received in the same transaction that

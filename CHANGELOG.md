@@ -188,9 +188,10 @@ go through quietly now refuse with a clear error; each is listed below with what
   upload no longer takes up a place.
 - **The demo UI checks each ledger entry once.** Every view of a run copied and checked the ledger
   of all runs again. A view now asks for the entries written since the last one, and says that the
-  chain is broken when the ledger has become shorter or ends in another entry. One visitor can
-  start 500 calls and all visitors together 5,000 before the server has to be restarted; the first
-  step of a run after that answers 429 (`demo_full`), and the page says so.
+  chain is broken when the ledger has become shorter or ends in another entry; it then shows the
+  entries the ledger holds now. One visitor can start 500 calls and all visitors together 5,000
+  before the server has to be restarted; the first step of a run after that answers 429
+  (`demo_full`), the page says so, and its step buttons are off.
 - **A dispute outcome with a malformed account is refused.** `applyDisputeOutcome` now throws
   `invalid_input` when `account` is given and is not text, `null` included, as `applyRefundOutcome`
   already did. It used to answer `{applied: false}`, so a host that sent `null` for a platform
