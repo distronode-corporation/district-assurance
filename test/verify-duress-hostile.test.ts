@@ -11,7 +11,7 @@ import type { DuressAlert, DuressNotifier } from "../src/core/adapters.ts";
 import type { PinSettings } from "../src/verify/factors.ts";
 import { subjectKeyFor } from "../src/verify/knowledge.ts";
 import { createTestEngine, FakeDuressNotifier, TEST_KNOWLEDGE_KEY, testSubject, type TestEngine } from "../src/testing/index.ts";
-import { ACCOUNT, DOB, PHONE_ON_FILE, PIN, setup, testConfig } from "./helpers.ts";
+import { ACCOUNT, DOB, passTextCode, PHONE_ON_FILE, PIN, setup, testConfig } from "./helpers.ts";
 
 const OWNER = subjectKeyFor(TEST_KNOWLEDGE_KEY, ACCOUNT);
 const DURESS = "7391";
@@ -21,7 +21,6 @@ const badgeSettings = (c: FlowConfig) => c.modules.badge!.settings as unknown as
 function duressConfig(patch: (c: FlowConfig) => void = () => undefined): FlowConfig {
   return testConfig((c) => {
     c.policy.levels[0]!.anyOf.push(["pin"]);
-    c.policy.levels[1]!.anyOf.push(["pin", "carrier_identity_match"]);
     c.policy.scopes["owner.command"] = 1;
     c.policy.scopeClasses = { "owner.command": "none" };
     badgeSettings(c).pin.duress = { refuseScopes: ["owner.command"] };
@@ -237,6 +236,7 @@ describe("au: loss paths", () => {
     await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
     assert.equal((await t.engine.submitKeypad(callId, { dob: DOB })).matched, true);
     await t.engine.checkCarrier(callId);
+    await passTextCode(t, callId);
     assert.ok((await t.engine.finishVerification(callId)).level >= 2);
     const realPut = t.records.putDuressDigest.bind(t.records);
     let release!: () => void;

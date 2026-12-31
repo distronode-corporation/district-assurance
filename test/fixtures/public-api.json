@@ -18,6 +18,7 @@
     "BadgeModule",
     "CALLBACK",
     "CALLBACKS_PLACED",
+    "CALLER_STEP_FACTORS",
     "CHANNEL_KEY_TEXT",
     "CLASS_FLOORS",
     "ConfigError",

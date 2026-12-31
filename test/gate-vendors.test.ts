@@ -12,7 +12,7 @@ import { after, before, describe, it } from "node:test";
 import type { SignedAccessGrant } from "../src/gate/access.ts";
 import { VENDOR_HOSTS, vendorAccessController, type VendorAccessOptions } from "../src/gate/vendors.ts";
 import { FixedClock, generateTestSigner } from "../src/testing/index.ts";
-import { ACCOUNT, DOB, PHONE_ON_FILE, setup, testConfig } from "./helpers.ts";
+import { ACCOUNT, DOB, passTextCode, PHONE_ON_FILE, setup, testConfig } from "./helpers.ts";
 
 /** The grants below are issued at the fixed clock's start and live a minute. */
 const clock = new FixedClock();
@@ -298,6 +298,7 @@ describe("vendorAccessController", () => {
     await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
     await t.engine.submitKeypad(callId, { dob: DOB });
     await t.engine.checkCarrier(callId);
+    await passTextCode(t, callId);
     assert.equal((await t.engine.finishVerification(callId)).level, 2);
     assert.deepEqual(await t.engine.grantAccess(callId, { target: "front-door" }), { grantId: "acc_1", status: "delivered", confirmed: false });
     assert.deepEqual(await t.engine.grantAccess(callId, { target: "garage" }), { grantId: "acc_2", status: "unknown", confirmed: false });

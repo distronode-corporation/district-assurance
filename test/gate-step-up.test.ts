@@ -18,9 +18,9 @@ import { stepUpAcr, stepUpModule, stepUpSubject } from "../src/gate/step-up.ts";
 import { builtInModules } from "../src/modules.ts";
 import { verifyReceipt } from "../src/prove/receipt.ts";
 import { TEST_KNOWLEDGE_KEY, generateTestSigner, testSubject } from "../src/testing/index.ts";
-import { ACCOUNT, DOB, PHONE_ON_FILE, PIN, rejects, setup, testConfig } from "./helpers.ts";
+import { ACCOUNT, DOB, passTextCode, PHONE_ON_FILE, PIN, rejects, setup, testConfig } from "./helpers.ts";
 
-const verify = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["entry.open"] };
+const verify = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["entry.open"] };
 
 /** A session store that can be told to refuse one write. */
 class StoppingStore extends MemorySessionStore {
@@ -67,6 +67,7 @@ async function webVerified(t: ReturnType<typeof stepUpSetup>, flow: string | nul
   await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
   await t.engine.submitKeypad(callId, { dob: DOB });
   await t.engine.checkCarrier(callId);
+  await passTextCode(t, callId);
   assert.equal((await t.engine.finishVerification(callId)).level, 2);
   return callId;
 }
@@ -79,7 +80,7 @@ const portal = { audience: PORTAL, subjectKey: SUBJECT_KEY, nonce: NONCE };
 const forged = (claims: unknown) => `${Buffer.from(JSON.stringify({ alg: "ES256" })).toString("base64url")}.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.c2ln`;
 
 describe("step-up: config", () => {
-  const registry = (adapters = ["ledger", "records", "carrier", "identity", "messages", "payments", "signer", "stepUpSigner", "counters"]) => new ModuleRegistry({ adapters, modules: builtInModules() });
+  const registry = (adapters = ["ledger", "records", "carrier", "identity", "messages", "codes", "payments", "signer", "stepUpSigner", "counters"]) => new ModuleRegistry({ adapters, modules: builtInModules() });
   const stepUp = stepUpModule;
 
   it("needs an https issuer", () => {
@@ -90,7 +91,7 @@ describe("step-up: config", () => {
   });
 
   it("needs the stepUpSigner adapter", () => {
-    assert.deepEqual(validateConfig(stepUpConfig(), registry(["ledger", "records", "carrier", "identity", "messages", "payments", "signer", "counters"])), [
+    assert.deepEqual(validateConfig(stepUpConfig(), registry(["ledger", "records", "carrier", "identity", "messages", "codes", "payments", "signer", "counters"])), [
       "modules.step-up: needs the stepUpSigner adapter, which the engine does not have",
     ]);
   });
@@ -327,6 +328,7 @@ describe("step-up: tokens", () => {
     await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
     await t.engine.submitKeypad(callId, { dob: DOB });
     await t.engine.checkCarrier(callId);
+    await passTextCode(t, callId);
     await t.engine.finishVerification(callId);
     assert.deepEqual(await t.engine.exchangeStepUpToken(first, portal), { ok: false, reason: "not_authorized" }, "a new grant");
     const second = (await t.engine.issueStepUpToken(callId, { nonce: NONCE, site: "portal" })).token;
@@ -469,6 +471,7 @@ describe("step-up: tokens", () => {
       await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
       await t.engine.submitKeypad(callId, { dob: DOB });
       await t.engine.checkCarrier(callId);
+      await passTextCode(t, callId);
       await t.engine.finishVerification(callId);
     };
     await assert.rejects(t.engine.issueStepUpToken(callId, { nonce: NONCE, site: "portal" }), rejects("scope_denied", /no longer authorized/));
@@ -558,6 +561,7 @@ describe("step-up: the end of the call", () => {
     await t.engine.beginVerification(callId, { accountNumber: account });
     await t.engine.submitKeypad(callId, { dob: DOB });
     await t.engine.checkCarrier(callId);
+    await passTextCode(t, callId);
     return t.engine.finishVerification(callId);
   }
   function endSetup() {

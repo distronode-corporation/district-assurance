@@ -19,7 +19,7 @@ function entry(controller: string): FlowConfig {
   return testConfig((c) => {
     c.policy.scopes["entry.open"] = 2;
     c.modules.gate = { settings: { targets: [{ id: "front-door", controller, ref: "door-1" }] } as unknown as JsonValue };
-    c.flows = { entry: { steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["entry.open"] }, { type: "gate.grant", target: "front-door" }] } };
+    c.flows = { entry: { steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["entry.open"] }, { type: "gate.grant", target: "front-door" }] } };
   });
 }
 
@@ -27,7 +27,7 @@ function entry(controller: string): FlowConfig {
 const built = (): ModuleRegistry =>
   new ModuleRegistry({
     modules: builtInModules(),
-    adapters: ["ledger", "sessions", "counters", "records", "carrier", "identity", "messages", "payments", "signer", "access", "accessSigner"],
+    adapters: ["ledger", "sessions", "counters", "records", "carrier", "identity", "messages", "codes", "payments", "signer", "access", "accessSigner"],
     capabilities: { payments: new FakePaymentLinks().capabilities as unknown as JsonValue, access: { controllers: ["door"] } },
   });
 

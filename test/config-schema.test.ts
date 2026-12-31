@@ -259,7 +259,7 @@ function gateAndStepUpConfig(): { [key: string]: any } {
   c.modules.trace.settings.businessName = "Maple Property Management";
   c.modules.gate = { settings: { targets: [{ id: "front-door", controller: "lobby", ref: "door-1" }, { id: "garage", controller: "lobby", ref: "door 2" }], maxGrantsPerCall: 5 } };
   c.modules["step-up"] = { settings: { issuer: "https://verify.example.test", sites: [{ id: "portal", audience: "https://portal.example.test" }], maxTokensPerCall: 1 } };
-  const verify = (scope: string) => ({ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: [scope] });
+  const verify = (scope: string) => ({ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: [scope] });
   c.flows.entry = { steps: [verify("entry.open"), { type: "gate.grant", target: "front-door", lifetimeSeconds: 900 }, { type: "trace.receipt", textLink: { consent: c.modules.trace.settings.wordings[0].purpose } }] };
   c.flows.web = { steps: [verify("entry.sign_in"), { type: "step-up.issue", site: "portal", lifetimeSeconds: 300 }] };
   return c;
@@ -274,7 +274,7 @@ function conditionedConsentConfig(): { [key: string]: any } {
     { purpose: "payment_link_text", version: "1", text: { en: "By text?", fr: "Par texto ?" } },
     { purpose: "payment_link_email", version: "1", text: { en: "By email?", fr: "Par courriel ?" } },
   );
-  const verify = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["payment.request"] };
+  const verify = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["payment.request"] };
   c.flows.conditioned = {
     steps: [verify, { type: "paylink.channel" }, { type: "paylink.request", amountMinor: 5000, currency: "cad", description: "Deposit", amountSource: "price_list" }, { type: "trace.consent", purpose: c.modules.trace.settings.wordings[0].purpose, when: { paymentChannel: "email" } }, { type: "trace.receipt" }],
   };
@@ -431,8 +431,7 @@ const BAD: ReadonlyArray<readonly [name: string, kind: "shape" | "rule", patch: 
   ["a money scope below level 2", "rule", (c) => (c.policy.scopes["payment.request"] = 1)],
   ["a scope with no class", "rule", (c) => (c.policy.scopes["owner.reboot"] = 1)],
   ["a texted code in a step without the policy's textCodeCountryCodes", "rule", (c) => {
-    c.modules.badge.settings.factors.push("text_code");
-    c.flows.deposit.steps[0].factors.push("text_code");
+    delete c.policy.textCodeCountryCodes;
   }],
   ["a PIN with more minimum than maximum digits", "rule", (c) => (c.modules.badge.settings.pin.minDigits = 10)],
   ["two forms with one id", "rule", (c) => c.modules.dossier.settings.forms.push(c.modules.dossier.settings.forms[0])],

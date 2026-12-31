@@ -7,7 +7,7 @@
 //
 // 1. `owner-command`: the owner's PIN only, on two engines that share one session store (as two
 //    processes of a host would). One wrong PIN, then the right one.
-// 2. `deposit`: keypad knowledge and a carrier match to level 2, a repair form, a deposit by link
+// 2. `deposit`: keypad knowledge and a texted code to level 2, a repair form, a deposit by link
 //    settled by a signed webhook, a consent, and a signed receipt, fetched by its capability link
 //    and checked with the public key.
 //    The money goes to the platform's own account (`platform` mode).

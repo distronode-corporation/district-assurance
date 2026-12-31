@@ -53,7 +53,7 @@ describe("U11: a flow start whose later counter write fails", () => {
       adapters: { counters },
       config: testConfig((c: FlowConfig) => {
         c.policy.scopes["entry.open"] = 2;
-        c.flows = { door: { steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["entry.open"] }] } };
+        c.flows = { door: { steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["entry.open"] }] } };
       }),
     });
     const { callId } = await t.engine.startCall({ callingNumber: LINE });

@@ -10,7 +10,7 @@ import type { JsonValue } from "../src/core/canonical.ts";
 import { validateConfig, type FlowConfig } from "../src/core/config.ts";
 import type { CallRecord } from "../src/core/runtime.ts";
 import type { TestEngine } from "../src/testing/index.ts";
-import { ACCOUNT, DOB, PHONE_ON_FILE, rejects, setup, testConfig, verifiedCall } from "./helpers.ts";
+import { ACCOUNT, DOB, passTextCode, PHONE_ON_FILE, rejects, setup, testConfig, verifiedCall } from "./helpers.ts";
 
 const THRESHOLDS = {
   acme: { spokenKnowledgeAbove: 0.5, levelOneAbove: 0.8 },
@@ -24,13 +24,14 @@ function voiceConfig(patch: (config: FlowConfig) => void = () => undefined): Flo
   });
 }
 
-/** A call verified to level 2 by keypad and a carrier match on the number on file. */
+/** A call verified to level 2 by keypad and a texted code, with a carrier match on the number on file. */
 async function levelTwoCall(t: TestEngine): Promise<string> {
   t.carrier.set(PHONE_ON_FILE, { identityMatch: "match" });
   const { callId } = await t.engine.startCall();
   await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
   await t.engine.submitKeypad(callId, { dob: DOB });
   await t.engine.checkCarrier(callId);
+  await passTextCode(t, callId);
   return callId;
 }
 
@@ -45,12 +46,12 @@ async function recordPassed(t: TestEngine, callId: string, kinds: string[]): Pro
   assert.equal((await t.sessions.compareAndSet("ws_test", callId, stored.version, record as unknown as JsonValue)).ok, true);
 }
 
-/** A policy where a spoken answer counts: alone at level 1, with a carrier match at level 2. */
+/** A policy where a spoken answer counts: alone at level 1, with a photo ID at level 2; a carrier match is level 1. */
 const spokenPolicy = (c: FlowConfig) => {
   // #84 built spoken_knowledge: a policy that counts it names its spoken fields.
   c.policy.spoken = { fields: { postal_code: "ca_postal_code" }, maxAttemptsPerCall: 2 };
   c.policy.levels[0]!.anyOf.push(["spoken_knowledge"], ["carrier_identity_match"]);
-  c.policy.levels[1]!.anyOf.push(["spoken_knowledge", "carrier_identity_match"]);
+  c.policy.levels[1]!.anyOf.push(["spoken_knowledge", "photo_id"]);
 };
 
 describe("synthetic voice: the bands", () => {
@@ -108,11 +109,11 @@ describe("synthetic voice: the bands", () => {
     const t = setup({ config: voiceConfig(spokenPolicy) });
     const { callId } = await t.engine.startCall();
     await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
-    await recordPassed(t, callId, ["spoken_knowledge", "carrier_identity_match"]);
+    await recordPassed(t, callId, ["spoken_knowledge", "carrier_identity_match", "photo_id"]);
     assert.equal((await t.engine.finishVerification(callId)).level, 2);
     await t.engine.reportSyntheticVoice(callId, { score: 0.3, vendor: "voice-co" });
     const state = await t.engine.state(callId);
-    assert.equal(state.level, 1, "the carrier match alone is level 1");
+    assert.equal(state.level, 1, "without the spoken answer the carrier match is what is left, at level 1");
     assert.deepEqual(state.grant!.scopes, ["intake.file", "status.read"]);
   });
 
@@ -146,7 +147,7 @@ describe("synthetic voice: nothing lifts or raises", () => {
   it("holds a grant issued after the score to the cap, and fails a flow step that needs more", async () => {
     const t = setup({
       config: voiceConfig((c) => {
-        c.flows.deposit = { steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["intake.file", "payment.request"] }] };
+        c.flows.deposit = { steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["intake.file", "payment.request"] }] };
       }),
     });
     t.carrier.set(PHONE_ON_FILE, { identityMatch: "match" });
@@ -155,6 +156,7 @@ describe("synthetic voice: nothing lifts or raises", () => {
     await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
     await t.engine.submitKeypad(callId, { dob: DOB });
     await t.engine.checkCarrier(callId);
+    await passTextCode(t, callId);
     assert.deepEqual(await t.engine.finishVerification(callId), { level: 1, scopes: ["intake.file"] });
     assert.equal(await t.engine.authorize(callId, "payment.request"), false);
     assert.equal((await t.engine.flowPosition(callId))!.status, "failed");
@@ -185,13 +187,14 @@ describe("synthetic voice: nothing lifts or raises", () => {
     await t.engine.submitKeypad(callId, { dob: DOB });
     t.carrier.set(PHONE_ON_FILE, { identityMatch: "match" });
     await t.engine.checkCarrier(callId);
-    assert.equal((await t.engine.finishVerification(callId)).level, 1, "keypad and carrier would be level 2");
+    await passTextCode(t, callId);
+    assert.equal((await t.engine.finishVerification(callId)).level, 1, "keypad and a texted code would be level 2");
   });
 });
 
 describe("synthetic voice: the ledger and the receipt", () => {
   it("shows a capped call on its receipt exactly as an honestly lower one, and keeps every method in the ledger", async () => {
-    // Capped after it finished: level 2 by keypad and carrier, held to 1 by a score.
+    // Capped after it finished: level 2 by keypad and a texted code, held to 1 by a score.
     const late = setup({ config: voiceConfig() });
     const lateCall = await levelTwoCall(late);
     assert.equal((await late.engine.finishVerification(lateCall)).level, 2);
@@ -210,18 +213,18 @@ describe("synthetic voice: the ledger and the receipt", () => {
 
     const shown = async (t: TestEngine, callId: string) => (await t.engine.endCall(callId))!.body.verification;
     const expected = await shown(honest, honestCall);
-    assert.deepEqual(expected, { level: 1, methods: ["keypad_knowledge"], policyVersion: "default-1", configRevision: "default" });
+    assert.deepEqual(expected, { level: 1, methods: ["keypad_knowledge"], policyVersion: "default-2", configRevision: "default" });
     assert.deepEqual(await shown(late, lateCall), expected, "capped after finishing");
     assert.deepEqual(await shown(early, earlyCall), expected, "capped before finishing");
     for (const t of [late, early]) {
       const finished = (await t.ledger.list()).filter((e) => e.event === "verification.finished").at(-1)!.detail;
-      assert.deepEqual(finished.methods, ["carrier_identity_match", "keypad_knowledge"], "the ledger keeps every counted method");
+      assert.deepEqual(finished.methods, ["carrier_identity_match", "keypad_knowledge", "text_code"], "the ledger keeps every counted method");
     }
   });
 
 
   it("never lists a method the band stopped counting on the receipt, whether the score came before or after the finish", async () => {
-    // Level 1 takes a spoken answer alone; the call passes keypad, spoken answer and carrier match.
+    // Level 1 takes a spoken answer alone; the call passes keypad, texted code, spoken answer and carrier match.
     const run = async (scoreFirst: boolean) => {
       const t = setup({ config: voiceConfig(spokenPolicy) });
       const callId = await levelTwoCall(t);

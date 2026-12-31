@@ -10,6 +10,7 @@
 // it is saved, never in the middle of a call. The engine refuses to run on a config with problems.
 import type { JsonValue } from "./canonical.ts";
 import { EngineError } from "./errors.ts";
+import { LEVEL_TWO_CODES, withoutRefusedSets } from "./level-two.ts";
 import { problemMessage, type AssuranceModule, type FlowStep, type ModuleRegistry, type StepContext, type ValidationProblem } from "./module.ts";
 import { amountOver, scopeClass, stepAmount, validatePolicy, type VerificationPolicy } from "./policy.ts";
 import { isDenseArray, isIntegerIn, isObject, unknownKeys } from "./shape.ts";
@@ -131,7 +132,10 @@ export function configProblems(config: unknown, registry: ModuleRegistry): Confi
   // The policy belongs to the core: levels, scopes and their floors, checked in one pass.
   const rules = validatePolicy(config.policy, registry.factorKinds(), registry.scopeClasses());
   problems.push(...rules.map((e) => at("policy", "policy: ", e, "policy.invalid")));
-  const policy = rules.length === 0 ? (config.policy as VerificationPolicy) : null;
+  // A factor set refused for what level 2 needs does not hide the rest: the steps are checked
+  // without it, so the ones that counted on it are named in the same pass.
+  const checkable = rules.every((e) => LEVEL_TWO_CODES.includes(e.code));
+  const policy = checkable ? withoutRefusedSets(config.policy as VerificationPolicy) : null;
 
   // Modules: installed, switched, and with valid settings and the adapters those settings need.
   const settingsOf = new Map<string, unknown>();

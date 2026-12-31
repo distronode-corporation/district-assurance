@@ -11,7 +11,7 @@ import { describe, it } from "node:test";
 import type { FlowConfig } from "../src/core/config.ts";
 import { subjectKeyFor } from "../src/verify/knowledge.ts";
 import { MemoryCodeStore, TEST_KNOWLEDGE_KEY, testSubject, type TestEngine } from "../src/testing/index.ts";
-import { ACCOUNT, DOB, rejects, setup, testConfig } from "./helpers.ts";
+import { ACCOUNT, DOB, passTextCode, rejects, setup, testConfig } from "./helpers.ts";
 
 const NEW_ACCOUNT = "20481937";
 const NEW_PHONE = "+15555550142";
@@ -30,6 +30,7 @@ async function verified(t: TestEngine, attestation?: "failed"): Promise<string> 
   await t.engine.beginVerification(callId, { accountNumber: NEW_ACCOUNT });
   await t.engine.submitKeypad(callId, { dob: DOB });
   await t.engine.checkCarrier(callId);
+  await passTextCode(t, callId);
   assert.equal((await t.engine.finishVerification(callId)).level, 2);
   return callId;
 }

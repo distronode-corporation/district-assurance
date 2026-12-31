@@ -46,7 +46,7 @@ function flows(): FlowConfig {
     c.flows = {
       deposit: {
         steps: [
-          { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["intake.file", "payment.request"] },
+          { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["intake.file", "payment.request"] },
           { type: "dossier.collect", form: "repair" },
           { type: "paylink.request", amountMinor: 15000, currency: "cad", description: "Repair deposit", amountSource: "price_list" },
           { type: "trace.consent", purpose: "texts" },

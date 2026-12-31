@@ -24,7 +24,7 @@ const NUMBER = numberKeyFor(TEST_KNOWLEDGE_KEY, CALLING);
 const SUBJECT = subjectKeyFor(TEST_KNOWLEDGE_KEY, ACCOUNT);
 const limited = (limits: { subject?: number; number?: number }): FlowConfig =>
   testConfig((c) => {
-    c.flows = { pay: { steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["payment.request"] }] } };
+    c.flows = { pay: { steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["payment.request"] }] } };
     (c.modules.badge!.settings as { lockout?: unknown }).lockout = { flowStartsPerHour: limits };
   });
 const counter = (scope: "subject" | "number", key: string): AttemptCounterKey => ({ workspaceId: "ws_test", factor: FLOW_START, scope, key });

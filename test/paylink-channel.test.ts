@@ -19,13 +19,13 @@ import { wordingDigest } from "../src/prove/consent.ts";
 import { PAYMENT_CHANNEL_KEYS, PAYMENT_CHANNEL_PURPOSES, PAYMENT_EMAIL, chosenPaymentChannel, formatAmount, paylinkModule, type PaylinkSlice } from "../src/pay/paylink.ts";
 import { MemorySessionStore } from "../src/core/session-store.ts";
 import { FakeEmailSender, MemoryConsentStore, TEST_KNOWLEDGE_KEY, createTestEngine, testSubject, type TestEngine, type TestEngineOptions } from "../src/testing/index.ts";
-import { ACCOUNT, DOB, PHONE_ON_FILE, confirmAmount, rejects, testConfig, wording , messages} from "./helpers.ts";
+import { ACCOUNT, DOB, passTextCode, PHONE_ON_FILE, confirmAmount, rejects, testConfig, wording, messages } from "./helpers.ts";
 
 const EMAIL = "pat.caller@example.test";
 const BUSINESS = "Maple Property Management";
 const textWording = { purpose: "payment_link_text", version: "2", text: { en: "To get your payment link by text message,", fr: "Pour recevoir votre lien de paiement par texto,", es: "Para recibir su enlace de pago por mensaje de texto," } };
 const emailWording = { purpose: "payment_link_email", version: "3", text: { en: "To get it by email at the address on file,", fr: "Pour le recevoir par courriel à l'adresse au dossier,", es: "Para recibirlo por correo electrónico en la dirección registrada," } };
-const verify = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["payment.request"] };
+const verify = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["payment.request"] };
 const channel = { type: "paylink.channel" };
 const pay = { type: "paylink.request", amountMinor: 5000, currency: "cad", description: "Deposit", amountSource: "price_list" };
 /** The same request, from the host's code, outside a flow. */
@@ -64,7 +64,7 @@ function acmeModule(): AssuranceModule {
 const changedFlows = (c: FlowConfig) => {
   c.policy.scopes["contact.update"] = 2;
   c.modules.acme = { settings: {} };
-  const both = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["payment.request", "contact.update"] };
+  const both = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["payment.request", "contact.update"] };
   const change = { type: "acme.change_phone" };
   // The address changes after the caller chose email: the choice's kept address still decides.
   c.flows["pin-after"] = { steps: [both, channel, change, both, pay, { type: "trace.receipt" }] } as never;
@@ -91,6 +91,7 @@ async function verified(t: TestEngine, options: { flow?: string; locale?: "en" |
   await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
   await t.engine.submitKeypad(callId, { dob: DOB });
   await t.engine.checkCarrier(callId);
+  await passTextCode(t, callId);
   assert.equal((await t.engine.finishVerification(callId)).level, 2);
   return callId;
 }
@@ -101,7 +102,7 @@ async function slice(t: TestEngine, callId: string): Promise<PaylinkSlice> {
 }
 
 const registry = (adapters: string[]) => new ModuleRegistry({ adapters, modules: builtInModules() });
-const ALL = ["ledger", "records", "carrier", "identity", "messages", "emails", "payments", "signer", "counters"];
+const ALL = ["ledger", "records", "carrier", "identity", "messages", "codes", "emails", "payments", "signer", "counters"];
 
 describe("email addresses on file", () => {
   it("takes only a plain address: one @, a dot-atom local part, a domain of DNS labels", () => {
@@ -409,6 +410,7 @@ describe("paylink channel: refusals and changes", () => {
     await other.engine.beginVerification(call, { accountNumber: "87654321" });
     await other.engine.submitKeypad(call, { dob: DOB });
     await other.engine.checkCarrier(call);
+    await passTextCode(other, call);
     await other.engine.finishVerification(call);
     await confirmAmount(other.engine, call, request);
     await assert.rejects(other.engine.requestPayment(call), rejects("precondition_failed", /chosen for another subject/));
@@ -549,6 +551,7 @@ describe("paylink channel: refusals and changes", () => {
       await t.engine.beginVerification(callId, { accountNumber: "87654321" });
       await t.engine.submitKeypad(callId, { dob: DOB });
       await t.engine.checkCarrier(callId);
+      await passTextCode(t, callId);
       await t.engine.finishVerification(callId);
     };
     await assert.rejects(t.engine.choosePaymentChannel(callId, { key: "2" }), rejects("precondition_failed", /call changed while the choice was recorded/));
@@ -560,6 +563,7 @@ async function recheck(t: TestEngine, callId: string): Promise<void> {
   await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
   await t.engine.submitKeypad(callId, { dob: DOB });
   await t.engine.checkCarrier(callId);
+  await passTextCode(t, callId);
   assert.equal((await t.engine.finishVerification(callId)).level, 2);
 }
 
@@ -770,6 +774,7 @@ describe("paylink channel: calls saved before channels existed", () => {
     await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
     await t.engine.submitKeypad(callId, { dob: DOB });
     await t.engine.checkCarrier(callId);
+    await passTextCode(t, callId);
     await t.engine.finishVerification(callId);
     assert.equal((await t.engine.offerPaymentChannels(callId)).chosen, "text");
     assert.equal((await slice(t, callId)).choices, 1);

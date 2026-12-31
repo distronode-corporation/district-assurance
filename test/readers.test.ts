@@ -15,7 +15,7 @@ import { SAVED_CARD_SCOPE, callPayments, type PaylinkSlice } from "../src/pay/pa
 import { FakeSavedCards, TEST_KNOWLEDGE_KEY, createTestEngine, testSubject, type TestEngine } from "../src/testing/index.ts";
 import { textCodeStatus } from "../src/verify/text-code.ts";
 import type { BadgeSlice } from "../src/verify/badge.ts";
-import { ACCOUNT, DOB, PHONE_ON_FILE, confirmAmount, rejects, setup, testConfig, verifiedCall } from "./helpers.ts";
+import { ACCOUNT, DOB, passTextCode, PHONE_ON_FILE, confirmAmount, rejects, setup, testConfig, verifiedCall } from "./helpers.ts";
 
 const EMAIL = "pat.caller@example.test";
 const request = { amountMinor: 15000, currency: "cad", description: "Deposit", amountSource: "price_list" as const };
@@ -115,6 +115,7 @@ describe("engine.payments", () => {
     await t.engine.submitKeypad(callId, { dob: DOB });
     t.carrier.set(PHONE_ON_FILE, { identityMatch: "match" });
     await t.engine.checkCarrier(callId);
+    await passTextCode(t, callId);
     assert.equal((await t.engine.finishVerification(callId)).level, 2);
     await confirmAmount(t.engine, callId, request);
     await t.engine.chargeSavedCard(callId, request);

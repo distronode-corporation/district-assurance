@@ -129,14 +129,13 @@ describe("texted codes", () => {
     await t.engine.checkTextCode(clean, lastCode(t));
     assert.equal((await t.engine.finishVerification(clean)).level, 2);
 
-    // Level 2 only through the code: the keypad and carrier pair is not a level-2 rule here, so a
-    // clean carrier answer alone gives level 1, and the matched code is what makes it 2.
-    const onlyCode = codeSetup((c) => {
-      c.policy.levels[1]!.anyOf = c.policy.levels[1]!.anyOf.filter((rule) => !rule.includes("carrier_identity_match"));
-    });
+    // Level 2 only through the code: a carrier match does not count alone, so a clean answer that
+    // even confirms who holds the number gives level 1, and the matched code is what makes it 2.
+    const onlyCode = codeSetup();
+    onlyCode.carrier.set(PHONE_ON_FILE, { identityMatch: "match" });
     const without = await matchedCall(onlyCode);
     await onlyCode.engine.checkCarrier(without);
-    assert.equal((await onlyCode.engine.finishVerification(without)).level, 1, "no code: the carrier answer alone is not level 2");
+    assert.equal((await onlyCode.engine.finishVerification(without)).level, 1, "no code: the keypad and a carrier match are not level 2");
     const counted = await matchedCall(onlyCode);
     await onlyCode.engine.checkCarrier(counted);
     onlyCode.clock.advance(MINUTE);

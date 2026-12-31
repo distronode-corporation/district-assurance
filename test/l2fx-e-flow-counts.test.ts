@@ -22,7 +22,7 @@ const CALLING = "+15555550142";
 const NUMBER = numberKeyFor(TEST_KNOWLEDGE_KEY, CALLING);
 const startCounter = (key: string): AttemptCounterKey => ({ workspaceId: "ws_test", factor: FLOW_START, scope: "number", key });
 const starts = async (t: TestEngine) => (await t.counters.get(startCounter(NUMBER), LONG_AGO)).length;
-const verify2 = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["payment.request"] };
+const verify2 = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["payment.request"] };
 const cfg = (patch: (c: FlowConfig) => void = () => undefined): FlowConfig =>
   testConfig((c) => {
     c.flows = { pay: { steps: [verify2] } };

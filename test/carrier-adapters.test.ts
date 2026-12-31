@@ -466,7 +466,8 @@ describe("carrier adapters", () => {
       await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
       await t.engine.submitKeypad(callId, { dob: DOB });
       assert.deepEqual(await t.engine.checkCarrier(callId), { textCodeTrusted: false });
-      assert.deepEqual((await t.engine.finishVerification(callId)).level, 2);
+      assert.deepEqual((await t.engine.state(callId)).factors.map((f) => [f.kind, f.passed]), [["keypad_knowledge", true], ["carrier_identity_match", true]]);
+      assert.equal((await t.engine.finishVerification(callId)).level, 1, "a carrier match does not count alone");
       const entries = JSON.stringify(await t.ledger.list());
       assert.equal(entries.includes("5555550100"), false);
       assert.equal(entries.includes("Caller"), false);

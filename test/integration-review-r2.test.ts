@@ -17,7 +17,7 @@ import type { DisputeOutcome } from "../src/pay/refunds.ts";
 import { MemoryAuditLedger } from "../src/prove/ledger.ts";
 import { FakeAccessController, FakeMessageSender, FakePaymentLinks, FixedClock, MemoryCodeStore, SequentialIds, generateTestSigner } from "../src/testing/index.ts";
 import { parseStripeEvent } from "../src/webhooks/stripe.ts";
-import { ACCOUNT, DOB, PHONE_ON_FILE, confirmAmount, rejects, setup, testConfig, verifiedCall } from "./helpers.ts";
+import { ACCOUNT, DOB, passTextCode, PHONE_ON_FILE, confirmAmount, rejects, setup, testConfig, verifiedCall } from "./helpers.ts";
 
 const request = { amountMinor: 15000, currency: "cad", description: "Deposit", amountSource: "price_list" as const };
 
@@ -77,6 +77,7 @@ function codesWorld(options: { limits?: CodeStore; ids?: { next(prefix: string):
     await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
     await t.engine.submitKeypad(callId, { dob: DOB });
     await t.engine.checkCarrier(callId);
+    await passTextCode(t, callId);
     assert.equal((await t.engine.finishVerification(callId)).level, 2);
     return callId;
   };
@@ -317,7 +318,7 @@ describe("L1 review round 2: Paylink", () => {
   it("checks a saved step's mode against this engine's payments adapter, and keeps the read-back", async () => {
     const sessions = new MemorySessionStore();
     const pay = { type: "paylink.request", amountMinor: 5000, currency: "cad", description: "Deposit", amountSource: "price_list" };
-    const verify = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["payment.request"] };
+    const verify = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["payment.request"] };
     const config = (step: Record<string, unknown>) =>
       testConfig((c) => {
         c.modules.paylink = { settings: { mode: "platform", connectedAccountId: "acct_business_1" } as never };
@@ -330,6 +331,7 @@ describe("L1 review round 2: Paylink", () => {
     await a.engine.beginVerification(callId, { accountNumber: ACCOUNT });
     await a.engine.submitKeypad(callId, { dob: DOB });
     await a.engine.checkCarrier(callId);
+    await passTextCode(a, callId);
     await a.engine.finishVerification(callId);
     await confirmAmount(a.engine, callId);
     await assert.rejects(b.engine.requestPayment(callId), rejects("invalid_input", /does not take connect payments/));

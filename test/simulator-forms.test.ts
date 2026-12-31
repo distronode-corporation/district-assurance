@@ -30,7 +30,7 @@ async function collect(fields: Field[], script: unknown = "pass"): Promise<{ cod
   const config = testConfig((c) => {
     const form = { formId: "intake", version: "1", fields: fields.map((f) => ({ label: { en: "Label", fr: "Libellé" }, type: "text", required: true, ...f })) };
     c.modules.dossier = { settings: { forms: [form] } as unknown as JsonValue };
-    c.flows = { file: { steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["intake.file"] }, { type: "dossier.collect", form: "intake" }] } };
+    c.flows = { file: { steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["intake.file"] }, { type: "dossier.collect", form: "intake" }] } };
   });
   const out: string[] = [];
   const err: string[] = [];

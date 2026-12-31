@@ -153,8 +153,9 @@ describe("validateConfig: modules", () => {
       "modules.badge: needs the records adapter, which the engine does not have",
       "modules.badge: needs the counters adapter, which the engine does not have",
       "modules.badge: needs the carrier adapter, which the engine does not have",
-      "modules.badge: needs the identity adapter, which the engine does not have",
       "modules.badge: needs the messages adapter, which the engine does not have",
+      "modules.badge: needs the codes adapter, which the engine does not have",
+      "modules.badge: needs the identity adapter, which the engine does not have",
       "modules.badge: needs the pinVerifier adapter, which the engine does not have",
       "modules.dossier: needs the records adapter, which the engine does not have",
       "modules.paylink: needs the payments adapter, which the engine does not have",
@@ -449,7 +450,7 @@ describe("validateConfig: flows", () => {
         deposit: {
           summary: "all of it",
           steps: [
-            { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["intake.file", "payment.request"] },
+            { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["intake.file", "payment.request"] },
             { type: "dossier.collect", form: "repair" },
             { type: "paylink.request", amountMinor: 15000, currency: "cad", description: "Deposit", amountSource: "price_list" },
             { type: "trace.consent", purpose: "texts" },
@@ -514,7 +515,12 @@ describe("validateConfig: flows", () => {
   it("checks badge.verify: level, factors that are on, reachability and scopes", () => {
     const step = (s: Record<string, unknown>) => flows({ f: { steps: [{ type: "badge.verify", ...s }] } });
     assert.deepEqual(step({ level: 4, factors: "pin", x: 1 }), ["flows.f.steps[0] (badge.verify): x is not a field of this step", "flows.f.steps[0] (badge.verify): level must be 1, 2 or 3", "flows.f.steps[0] (badge.verify): factors must list at least one factor"]);
-    assert.deepEqual(step({ level: 2, factors: ["pin", "pin", "text_code"] }), [
+    const withoutCodes = config((c) => {
+      c.modules.badge.settings.factors = ["keypad_knowledge", "pin"];
+      delete c.policy.textCodeCountryCodes;
+      c.flows = { f: { steps: [{ type: "badge.verify", level: 2, factors: ["pin", "pin", "text_code"] }] } };
+    });
+    assert.deepEqual(validateConfig(withoutCodes, registry()), [
       "flows.f.steps[0] (badge.verify): factors has duplicates",
       "flows.f.steps[0] (badge.verify): factor text_code is turned off in the badge settings",
       "flows.f.steps[0] (badge.verify): factor text_code needs the policy's textCodeCountryCodes, or no code is ever texted",
@@ -522,8 +528,7 @@ describe("validateConfig: flows", () => {
     const withCodes = (countries: string[] | undefined) =>
       validateConfig(
         config((c) => {
-          c.modules.badge.settings.factors.push("text_code");
-          if (countries !== undefined) c.policy.textCodeCountryCodes = countries;
+          c.policy.textCodeCountryCodes = countries;
           c.flows = { f: { steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "text_code"] }] } };
         }),
         registry(),
@@ -566,7 +571,7 @@ describe("validateConfig: flows", () => {
     );
     assert.deepEqual(
       steps([
-        { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["payment.request"] },
+        { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["payment.request"] },
         { type: "dossier.collect", form: "repair" },
       ]),
       ["flows.f.steps[1] (dossier.collect): needs the scope intake.file, which the last verification step does not grant"],

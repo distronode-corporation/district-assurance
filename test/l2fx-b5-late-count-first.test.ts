@@ -13,7 +13,7 @@ import { ACCOUNT, DOB, rejects, setup, testConfig } from "./helpers.ts";
 
 const limited = (): FlowConfig =>
   testConfig((c) => {
-    c.flows = { pay: { steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["payment.request"] }] } };
+    c.flows = { pay: { steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["payment.request"] }] } };
     (c.modules.badge!.settings as { lockout?: unknown }).lockout = { flowStartsPerHour: { subject: 1 } };
   });
 

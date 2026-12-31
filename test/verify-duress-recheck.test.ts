@@ -21,7 +21,6 @@ const badgeSettings = (c: FlowConfig) => c.modules.badge!.settings as unknown as
 function duressConfig(patch: (c: FlowConfig) => void = () => undefined): FlowConfig {
   return testConfig((c) => {
     c.policy.levels[0]!.anyOf.push(["pin"]);
-    c.policy.levels[1]!.anyOf.push(["pin", "carrier_identity_match"]);
     c.policy.scopes["owner.command"] = 1;
     c.policy.scopeClasses = { "owner.command": "none" };
     badgeSettings(c).pin.duress = { refuseScopes: ["owner.command"] };

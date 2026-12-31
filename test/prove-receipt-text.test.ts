@@ -14,7 +14,7 @@ import { validateConfig, type FlowConfig } from "../src/core/config.ts";
 import type { AssuranceModule } from "../src/core/module.ts";
 import { contactNoticeText, noteAction, receiptLinkText } from "../src/prove/trace.ts";
 import { TEST_KNOWLEDGE_KEY, testSubject, type TestEngine } from "../src/testing/index.ts";
-import { ACCOUNT, confirmAmount, DOB, PHONE_ON_FILE, rejects, setup, testConfig, wording } from "./helpers.ts";
+import { ACCOUNT, confirmAmount, DOB, passTextCode, PHONE_ON_FILE, rejects, setup, testConfig, wording } from "./helpers.ts";
 
 const NEW_PHONE = "+15555550199";
 const BUSINESS = "Maple Property Management";
@@ -25,7 +25,7 @@ const OTHER_DOB = "19700101";
 const OTHER_PHONE = "+15555550142";
 const consentWording = { purpose: "receipt_texts", version: "1", text: { en: "May we text you a receipt?", fr: "Pouvons-nous vous texter un reçu?" } };
 const pay = { type: "paylink.request", amountMinor: 15000, currency: "cad", description: "Deposit", amountSource: "price_list" } as const;
-const verify = (scopes: string[]) => ({ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes });
+const verify = (scopes: string[]) => ({ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes });
 const consent = { type: "trace.consent", purpose: "receipt_texts", require: "answer" } as const;
 const textedReceipt = { type: "trace.receipt", textLink: { consent: "receipt_texts" } } as const;
 
@@ -92,6 +92,7 @@ async function verifyOther(t: TestEngine, callId: string): Promise<void> {
   await t.engine.beginVerification(callId, { accountNumber: OTHER_ACCOUNT });
   await t.engine.submitKeypad(callId, { dob: OTHER_DOB });
   await t.engine.checkCarrier(callId);
+  await passTextCode(t, callId);
   assert.equal((await t.engine.finishVerification(callId)).level, 2);
 }
 
@@ -100,6 +101,7 @@ async function verified(t: TestEngine, flow: string, locale: "en" | "fr" = "en")
   await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
   await t.engine.submitKeypad(callId, { dob: DOB });
   await t.engine.checkCarrier(callId);
+  await passTextCode(t, callId);
   assert.equal((await t.engine.finishVerification(callId)).level, 2);
   return callId;
 }
@@ -232,6 +234,7 @@ describe("receipt link text", () => {
     await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
     await t.engine.submitKeypad(callId, { dob: DOB });
     await t.engine.checkCarrier(callId);
+    await passTextCode(t, callId);
     await t.engine.finishVerification(callId);
     await paid(t, callId);
     await t.engine.recordConsent(callId, { purpose: "receipt_texts", answer: "no" });
@@ -357,6 +360,7 @@ describe("contact change security notice", () => {
     await t.engine.submitKeypad(callId, { dob: DOB });
     // Outside a flow the module's step scope must be granted (ADR-25, #47): verified to level 2.
     await t.engine.checkCarrier(callId);
+    await passTextCode(t, callId);
     await t.engine.finishVerification(callId);
     t.records.putSubject("ws_test", testSubject(TEST_KNOWLEDGE_KEY, { accountNumber: ACCOUNT, phoneOnFile: NEW_PHONE, knowledge: { dob: DOB } }));
     await t.engine.updateModule(callId, "acme", (s, call) => {
@@ -604,14 +608,16 @@ describe("receipt text config", () => {
       assert.deepEqual(problems(t, (c) => (c.modules.trace = { settings: { businessName: name as never } })).filter((p) => !p.includes("lone surrogate")), ["modules.trace.settings: businessName must be 1 to 64 characters on one line"]);
     }
     const withoutTexts = (c: FlowConfig) => {
-      c.modules.badge!.settings = { factors: ["keypad_knowledge", "carrier_identity_match"] };
+      // Level 2 without a text: a callback to the number on file.
+      c.modules.badge!.settings = { factors: ["keypad_knowledge", "callback"] };
+      c.policy.levels[1]!.anyOf.push(["keypad_knowledge", "callback"]);
       c.modules.paylink = { enabled: false };
       c.flows = {};
     };
     const noMessages = engine(withoutTexts, { adapters: { messages: undefined } });
     const missing = problems(noMessages, (c) => {
       withoutTexts(c);
-      c.flows = { f: { steps: [textedReceipt] }, g: { steps: [verify(["contact.update"]), { type: "acme.change_phone" }] } };
+      c.flows = { f: { steps: [textedReceipt] }, g: { steps: [{ ...verify(["contact.update"]), factors: ["keypad_knowledge", "callback"] }, { type: "acme.change_phone" }] } };
     });
     assert.deepEqual(missing, [
       "flows.f.steps[0] (trace.receipt): a texted receipt link needs the messages adapter, which the engine does not have",

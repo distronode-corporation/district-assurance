@@ -17,7 +17,7 @@ import { isWeakPin } from "../src/verify/pin.ts";
 import type { FlowConfig } from "../src/core/config.ts";
 import type { AttemptCounterKey } from "../src/core/adapters.ts";
 import { MemoryAttemptCounters, TEST_KNOWLEDGE_KEY, createTestEngine, testSubject, type TestEngine, type TestEngineOptions } from "../src/testing/index.ts";
-import { ACCOUNT, DOB, PIN, pinOnFile, rejects, setup, testConfig, waitOut } from "./helpers.ts";
+import { ACCOUNT, DOB, passTextCode, PIN, pinOnFile, rejects, setup, testConfig, waitOut } from "./helpers.ts";
 
 const OWNER = subjectKeyFor(TEST_KNOWLEDGE_KEY, ACCOUNT);
 
@@ -600,12 +600,15 @@ describe("PIN enrolment and reset (VER-6)", () => {
     return t;
   }
 
-  /** A call verified by keypad, and by the carrier too unless `level` is 1. */
+  /** A call verified by keypad, and by a texted code too unless `level` is 1. */
   async function verified(t: TestEngine, level: 1 | 2 = 2): Promise<string> {
     const { callId } = await t.engine.startCall();
     await t.engine.beginVerification(callId, { accountNumber: NEW_ACCOUNT });
     await t.engine.submitKeypad(callId, { dob: DOB });
-    if (level === 2) await t.engine.checkCarrier(callId);
+    if (level === 2) {
+      await t.engine.checkCarrier(callId);
+      await passTextCode(t, callId);
+    }
     assert.equal((await t.engine.finishVerification(callId)).level, level);
     return callId;
   }
@@ -675,7 +678,7 @@ describe("PIN enrolment and reset (VER-6)", () => {
     const off = enrolSetup({ config: testConfig((c) => (pinSettings(c).factors = ["keypad_knowledge", "carrier_identity_match", "photo_id"])) });
     await assert.rejects(off.engine.enrolPin(await verified(off), { pin: CHOSEN, confirm: CHOSEN }), rejects("precondition_failed", /turned off/));
     await assert.rejects(off.engine.resetPin(NEW_SUBJECT), rejects("precondition_failed", /turned off/));
-    const verify = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"] };
+    const verify = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"] };
     const t = enrolSetup({
       config: testConfig((c) => {
         c.flows = { verify: { steps: [verify] }, intake: { steps: [verify, { type: "dossier.collect", form: "repair" }] } };
@@ -686,6 +689,7 @@ describe("PIN enrolment and reset (VER-6)", () => {
       await t.engine.beginVerification(callId, { accountNumber: NEW_ACCOUNT });
       await t.engine.submitKeypad(callId, { dob: DOB });
       await t.engine.checkCarrier(callId);
+      await passTextCode(t, callId);
       await t.engine.finishVerification(callId);
       await assert.rejects(t.engine.enrolPin(callId, { pin: CHOSEN, confirm: CHOSEN }), rejects("precondition_failed", message), flow);
     }

@@ -12,7 +12,7 @@ import { PriceListAmounts, buildAmountReadBack } from "../src/pay/amount.ts";
 import type { PaylinkSlice } from "../src/pay/paylink.ts";
 import { TEST_KNOWLEDGE_KEY, testSubject, type TestEngine } from "../src/testing/index.ts";
 import { subjectKeyFor } from "../src/verify/knowledge.ts";
-import { ACCOUNT, DOB, PHONE_ON_FILE, confirmAmount, rejects, setup, testConfig, verifiedCall } from "./helpers.ts";
+import { ACCOUNT, DOB, passTextCode, PHONE_ON_FILE, confirmAmount, rejects, setup, testConfig, verifiedCall } from "./helpers.ts";
 
 /** A request's id and status; its deadline depends on the clock and is tested in paylink-modes. */
 const idAndStatus = ({ paymentId, status }: { paymentId: string; status: string }) => ({ paymentId, status });
@@ -236,6 +236,7 @@ describe("Engine pay: amounts from code, read back first (PAY-2)", () => {
       await t.engine.beginVerification(callId, { accountNumber: OTHER });
       await t.engine.submitKeypad(callId, { dob: "19900101" });
       await t.engine.checkCarrier(callId);
+      await passTextCode(t, callId);
       assert.equal((await t.engine.finishVerification(callId)).scopes.includes("payment.request"), true);
     };
     let t: TestEngine;

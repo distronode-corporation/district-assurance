@@ -18,7 +18,7 @@ import { FakeFieldCipher, FakeRecordDelivery, MemoryConsentStore, MemoryRecordSt
 import { FakeDuressNotifier, FakeNotifier, TEST_KNOWLEDGE_KEY, createTestEngine, testSubject, type TestEngine } from "../src/testing/index.ts";
 import { hiddenCounterKey } from "../src/verify/duress-flag.ts";
 import { subjectKeyFor } from "../src/verify/knowledge.ts";
-import { ACCOUNT, DOB, PHONE_ON_FILE, PIN, confirmAmount, heard, rejects, setup, testConfig, verifiedCall, waitOut, wording } from "./helpers.ts";
+import { ACCOUNT, DOB, passTextCode, PHONE_ON_FILE, PIN, confirmAmount, heard, rejects, setup, testConfig, verifiedCall, waitOut, wording } from "./helpers.ts";
 
 const SUBJECT = subjectKeyFor(TEST_KNOWLEDGE_KEY, ACCOUNT);
 const request = { workspaceId: "ws_test", subjectKey: SUBJECT };
@@ -410,7 +410,7 @@ function traceConfig(duress = false): FlowConfig {
     c.flows = {
       deposit: {
         steps: [
-          { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["payment.request"] },
+          { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["payment.request"] },
           { type: "paylink.request", amountMinor: 15000, currency: "cad", description: "Deposit", amountSource: "price_list" },
           { type: "trace.consent", purpose: "receipt_texts", require: "answer" },
           { type: "trace.receipt", textLink: { consent: "receipt_texts" } },
@@ -419,7 +419,7 @@ function traceConfig(duress = false): FlowConfig {
       // The caller is asked twice (a yes, then a change of mind).
       twice: {
         steps: [
-          { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["payment.request"] },
+          { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["payment.request"] },
           { type: "paylink.request", amountMinor: 15000, currency: "cad", description: "Deposit", amountSource: "price_list" },
           { type: "trace.consent", purpose: "receipt_texts", require: "answer" },
           { type: "trace.consent", purpose: "receipt_texts", require: "answer" },
@@ -505,6 +505,7 @@ describe("L3 review: textReceiptLink after a revocation", () => {
     await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
     await t.engine.submitKeypad(callId, { dob: DOB });
     await t.engine.checkCarrier(callId);
+    await passTextCode(t, callId);
     await t.engine.finishVerification(callId);
     await confirmAmount(t.engine, callId);
     await t.engine.requestPayment(callId);
@@ -542,6 +543,7 @@ describe("L3 review: textReceiptLink after a revocation", () => {
     await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
     await t.engine.submitKeypad(callId, { dob: DOB });
     await t.engine.checkCarrier(callId);
+    await passTextCode(t, callId);
     await t.engine.finishVerification(callId);
     await confirmAmount(t.engine, callId);
     await t.engine.requestPayment(callId);

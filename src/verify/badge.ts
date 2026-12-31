@@ -14,6 +14,7 @@ import type { AttemptCounterKey, SubjectRecord } from "../core/adapters.ts";
 import type { JsonValue } from "../core/canonical.ts";
 import { EngineError } from "../core/errors.ts";
 import { stepOfType } from "../core/flow.ts";
+import { missingForLevelTwo } from "../core/level-two.ts";
 import { isStepLevel } from "../core/config.ts";
 import { problem, type AssuranceModule, type FlowStep, type StepContext, type StepStatus, type StepView, type StructuredProblem, type ValidationProblem } from "../core/module.ts";
 import {
@@ -29,7 +30,7 @@ import {
   type VerificationPolicy,
 } from "../core/policy.ts";
 import type { CallDraft, CallRecord, EngineRuntime, Locale } from "../core/runtime.ts";
-import { canApply, higherBand, type SessionState, type SyntheticVoiceBand } from "../core/session.ts";
+import { canApply, higherBand, type Grant, type SessionState, type SyntheticVoiceBand } from "../core/session.ts";
 import { isIntegerIn, isObject, isStringArray, unknownKeys } from "../core/shape.ts";
 import type { IdentityOutcome } from "../webhooks/stripe.ts";
 import {
@@ -695,6 +696,19 @@ function supportingMethods(policy: VerificationPolicy, methods: readonly FactorK
     for (const set of rule.anyOf) if (set.every((kind) => methods.includes(kind))) for (const kind of set) support.add(kind);
   }
   return methods.filter((kind) => support.has(kind));
+}
+
+/**
+ * The level a call's grant counts for today: its own, under the attestation cap in force, and at
+ * most 1 when the factors behind it lack what level 2 needs. Versions up to 1.0.0 gave level 2 for
+ * keypad knowledge and a carrier match, or, under a host's own policy, for a texted code and that
+ * match, and a call in progress may still hold such a grant.
+ */
+export function grantLevel(policy: VerificationPolicy, record: CallRecord, grant: Grant): AssuranceLevel {
+  const level = capCallLevel(policy, grant.level, record);
+  // A grant and its verification's methods are written together (`finishVerification`).
+  const { lastMethods } = record.modules[BADGE] as unknown as BadgeSlice;
+  return level >= 2 && missingForLevelTwo(lastMethods) !== null ? 1 : level;
 }
 
 /** A level held to a band: at most 1 in `level_1`. */

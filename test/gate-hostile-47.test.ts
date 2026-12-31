@@ -12,7 +12,7 @@ import type { FlowConfig } from "../src/core/config.ts";
 import { SeenGrants, verifyAccessGrant, type AccessGrantBody } from "../src/gate/access.ts";
 import { webhookRelay } from "../src/gate/relay.ts";
 import { FakeAccessController, createTestEngine, generateTestSigner, testSubject, TEST_KNOWLEDGE_KEY } from "../src/testing/index.ts";
-import { ACCOUNT, DOB, PHONE_ON_FILE, rejects, testConfig } from "./helpers.ts";
+import { ACCOUNT, DOB, passTextCode, PHONE_ON_FILE, rejects, testConfig } from "./helpers.ts";
 
 const body: AccessGrantBody = {
   v: 1,
@@ -79,7 +79,7 @@ describe("#47 hostile: SeenGrants used without the verifier", () => {
 });
 
 describe("#47 hostile: grantAccess and endCall", () => {
-  const verify = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["entry.open"] };
+  const verify = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["entry.open"] };
   const config = (): FlowConfig =>
     testConfig((c) => {
       c.policy.scopes["entry.open"] = 2;
@@ -107,6 +107,7 @@ describe("#47 hostile: grantAccess and endCall", () => {
     await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
     await t.engine.submitKeypad(callId, { dob: DOB });
     await t.engine.checkCarrier(callId);
+    await passTextCode(t, callId);
     assert.equal((await t.engine.finishVerification(callId)).level, 2);
     return callId;
   }

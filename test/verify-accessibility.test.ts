@@ -18,7 +18,7 @@ import type { CallRecord } from "../src/core/runtime.ts";
 import { FakeNotifier, FixedClock } from "../src/testing/fakes.ts";
 import { TEST_KNOWLEDGE_KEY, createTestEngine, testSubject, type TestEngine } from "../src/testing/index.ts";
 import { DEFAULT_KEYPAD_IDLE_SECONDS, badgeModule } from "../src/verify/badge.ts";
-import { ACCOUNT, DOB, PHONE_ON_FILE, rejects, setup, testConfig, waitOut, messages } from "./helpers.ts";
+import { ACCOUNT, DOB, passTextCode, PHONE_ON_FILE, rejects, setup, testConfig, waitOut, messages } from "./helpers.ts";
 
 const POSTAL = "K1A0B1";
 const SPOKEN = { fields: { postal_code: "ca_postal_code" as const }, maxAttemptsPerCall: 2 };
@@ -387,7 +387,7 @@ describe("a call marked relay or TTY", () => {
     accessibleConfig({ keypadIdleSeconds: 10, maxKeypadIdleSeconds: 60 }, (c) => {
       c.flows.deposit = {
         steps: [
-          { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["payment.request"] },
+          { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["payment.request"] },
           { type: "trace.receipt" },
         ],
       };
@@ -402,6 +402,7 @@ describe("a call marked relay or TTY", () => {
     waitOut(t);
     assert.deepEqual(await t.engine.submitKeypad(callId, { dob: DOB }), { matched: true, locked: false });
     await t.engine.checkCarrier(callId);
+    await passTextCode(t, callId);
     const result = await t.engine.finishVerification(callId);
     const position = await t.engine.flowPosition(callId);
     const receipt = await t.engine.endCall(callId);

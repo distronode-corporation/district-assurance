@@ -13,7 +13,7 @@ import { hmacSha256Hex } from "../src/core/hash.ts";
 import { MemorySessionStore } from "../src/core/session-store.ts";
 import { MAX_STEP_UP_TOKEN_BYTES } from "../src/gate/step-up.ts";
 import { TEST_KNOWLEDGE_KEY, generateTestSigner, testSubject } from "../src/testing/index.ts";
-import { ACCOUNT, DOB, PHONE_ON_FILE, PIN, setup, testConfig } from "./helpers.ts";
+import { ACCOUNT, DOB, passTextCode, PHONE_ON_FILE, PIN, setup, testConfig } from "./helpers.ts";
 
 const PORTAL = "https://portal.example.test";
 const NONCE = "482913";
@@ -35,7 +35,7 @@ function config(): FlowConfig {
   return testConfig((c) => {
     c.policy.scopes["entry.sign_in"] = 2;
     c.modules["step-up"] = { settings: { issuer: "https://verify.example.test", sites: [{ id: "portal", audience: PORTAL }] } };
-    c.flows = { web: { steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["entry.sign_in"] } as never, { type: "step-up.issue", site: "portal" }] } };
+    c.flows = { web: { steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["entry.sign_in"] } as never, { type: "step-up.issue", site: "portal" }] } };
   });
 }
 
@@ -52,6 +52,7 @@ async function verified(t: ReturnType<typeof world>): Promise<string> {
   await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
   await t.engine.submitKeypad(callId, { dob: DOB });
   await t.engine.checkCarrier(callId);
+  await passTextCode(t, callId);
   await t.engine.finishVerification(callId);
   return callId;
 }

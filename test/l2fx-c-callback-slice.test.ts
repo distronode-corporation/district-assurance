@@ -51,7 +51,8 @@ describe("T7: checkCarrier on a stored Badge slice without callback", () => {
       if (drop) await dropCallback(t, callId);
       assert.deepEqual(await t.engine.checkCarrier(callId), { textCodeTrusted: true });
       assert.deepEqual(t.carrier.checked, [PHONE_ON_FILE]);
-      assert.equal((await t.engine.finishVerification(callId)).level, 2);
+      assert.deepEqual((await t.engine.state(callId)).factors.map((f) => f.kind), ["keypad_knowledge", "carrier_identity_match"]);
+      assert.equal((await t.engine.finishVerification(callId)).level, 1, "a carrier match does not count alone");
     }
   });
 

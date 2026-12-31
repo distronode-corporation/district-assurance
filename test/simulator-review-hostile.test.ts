@@ -103,7 +103,7 @@ describe("hostile: a badge.verify factor the simulator has no caller for", () =>
     const config = testConfig((c) => {
       c.policy.scopes["entry.open"] = 2;
       c.modules.gate = { settings: { targets: [{ id: "front-door", controller: "door", ref: "door-1" }] } };
-      c.flows = { entry: { steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["entry.open"] }, { type: "gate.grant", target: "front-door" }] } };
+      c.flows = { entry: { steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["entry.open"] }, { type: "gate.grant", target: "front-door" }] } };
     });
     const result = await run(config, "entry", "pass");
     assert.deepEqual(result.err, []);
