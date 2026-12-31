@@ -182,11 +182,14 @@ go through quietly now refuse with a clear error; each is listed below with what
 - **The reference server reads one upload of a link at a time.** Two uploads on the same upload
   link were both read into memory, and only then was the second one turned away. The second now
   gets its answer (503, try again) before its file is read. At most 8 uploads run at once
-  (`uploads.activeMax`); one more gets a 503 and can use its link later.
-- **The demo UI stays quick however many runs it has served.** Every view of a run read and checked
-  the ledger of all runs again. Each entry is now read once for the chain and once for a run. One
-  visitor can start 500 calls and all visitors together 5,000 before the server has to be
-  restarted; the first step of a run after that answers 429 (`demo_full`).
+  (`uploads.activeMax`); one more gets a 503 and can use its link later. An upload whose client is
+  gone before its file is read ends there and leaves its link unspent; it used to wait for ever. The
+  README says that your scanner needs a time limit of its own.
+- **The demo UI checks each ledger entry once.** Every view of a run copied and checked the ledger
+  of all runs again. A view now asks for the entries written since the last one, and says that the
+  chain is broken when the ledger has become shorter or ends in another entry. One visitor can
+  start 500 calls and all visitors together 5,000 before the server has to be restarted; the first
+  step of a run after that answers 429 (`demo_full`), and the page says so.
 - **A dispute outcome with a malformed account is refused.** `applyDisputeOutcome` now throws
   `invalid_input` when `account` is given and is not text, `null` included, as `applyRefundOutcome`
   already did. It used to answer `{applied: false}`, so a host that sent `null` for a platform

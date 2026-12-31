@@ -69,11 +69,20 @@ How the page is kept small and safe:
 - The calls of replaced runs stay in the ledger, so the server starts at most 500 calls for one
   visitor and 5,000 in all; then the first step of a run answers `429` (`demo_full`) until the
   server is restarted. Behind a proxy without a `TRUST_PROXY_*` setting all visitors count as one.
-  Each entry of the ledger is checked once, by the first view after it was written.
+- A view checks the ledger entries written since the last check, and that the ledger still ends
+  where the checked entries end; an entry checked before is not checked again. The ledger kept in
+  memory still goes through its whole array to select the new ones.
 - The sample receiver of record deliveries (`POST /webhooks/records`) keeps the idempotency keys it
   has received in memory only, so a restart forgets them and a redelivered record is applied again.
   A real receiver must store them durably, and mark a key received in the same transaction that
   applies the record.
+
+## Document uploads
+
+With `uploads`, the server asks your `scanner` about each file it takes. Give the scanner a time
+limit of its own, and let it throw when the limit passes (the page then says that the check
+failed): the request's deadline answers the visitor but does not stop a scan, and an upload keeps
+its place among the `uploads.activeMax` until the scanner has answered.
 
 ## security.txt
 
