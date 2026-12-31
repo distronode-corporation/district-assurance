@@ -243,7 +243,7 @@ describe("the demo UI's runs (#205)", () => {
         // As after a restore from an older copy: the ledger ends one entry earlier, or has another last entry.
         const list = world.ledger.list.bind(world.ledger);
         const kept = how === "shorter" ? (await list()).slice(0, -1) : (await list()).map((e) => (e.seq === checked ? { ...e, hash: "0".repeat(64) } : e));
-        world.ledger.list = async (from = 1, limit?: number) => kept.filter((e) => e.seq >= from).slice(0, limit);
+        world.ledger.list = async (from?: number, limit?: number) => kept.filter((e) => e.seq >= (from ?? 1)).slice(0, limit);
         world.ledger.head = async () => ({ seq: kept.at(-1)!.seq, hash: kept.at(-1)!.hash });
         for (let i = 0; i < 2; i++) {
           const seen = await runs.view(run.runId, run.runKey);
