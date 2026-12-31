@@ -3276,20 +3276,23 @@ accept an upload.
 store must also have `listRecordDocuments(workspaceId, recordIds)` (the records' documents, without
 bytes) and `deleteRecordDocuments(workspaceId, recordIds)` (their documents and upload links,
 idempotent), else the engine is not built (`invalid_input`); a subject's export lists them and an
-erasure deletes them (section 26). The reference server, given `uploads`, serves `GET
-/u/:token` (the upload page, in the link's language or `?lang=en|fr`, with a switch to the other)
-and `POST /u/:token` (a `multipart/form-data` body with a part named `file`, read up to the link's
-`maxBytes` plus 16 KiB). Answers: 201 received (the page gives the document's id as a reference),
-400 no file, 410 link not usable, 413 too large, 415 type, 422 scan refused, 503 scan failed, each
-as a page in the same language. An upload can outlast the request deadline after it spent its link,
-so the server keeps the outcome of each upload that spent one (stored, scan refused, scan failed) by
-the token's hash until the link would have expired, at most `uploads.keptMax` (default 10,000) at
-once. One is never dropped before it expires: when the store is still full after expired ones go, a
-new upload gets 503 with `Retry-After` (whole seconds until the first kept outcome expires) before
-it claims its link, and is not scanned. A retry with the same link gets that same answer, not "link
-not usable", and a retry while the first upload still runs gets 503 with `Retry-After` (the timeout
-in whole seconds) and is never scanned a second time. Creating the link, texting it to the number on
-file and writing ledger entries for it are not wired into the engine yet.
+erasure deletes them (section 26). The reference server, given `uploads`, serves `GET /u/:token`
+(the upload page, in the link's language or `?lang=en|fr`, with a switch to the other) and `POST
+/u/:token` (a `multipart/form-data` body with a part named `file`, read up to the link's `maxBytes`
+plus 16 KiB). Answers: 201 received (the page gives the document's id as a reference), 400 no file,
+410 link not usable, 413 too large, 415 type, 422 scan refused, 503 scan failed, each as a page in
+the same language. An upload can outlast the request deadline after it spent its link, so the server
+keeps the outcome of each upload that spent one (stored, scan refused, scan failed) by the token's
+hash until the link would have expired, at most `uploads.keptMax` (default 10,000) at once. One is
+never dropped before it expires: when the store is still full after expired ones go, a new upload
+gets 503 with `Retry-After` (whole seconds until the first kept outcome expires) before its body is
+read, and its link stays unspent. A retry with the same link gets that same answer, not "link not
+usable", and a retry while the first upload still runs, from its first byte on, gets 503 with
+`Retry-After` (the timeout in whole seconds) and is neither read nor scanned. At most
+`uploads.activeMax` uploads (default 8) run at once, since each holds its file in memory until the
+scanner has answered; one more gets 503 with the same `Retry-After`, and its link stays unspent.
+Creating the link, texting it to the number on file and writing ledger entries for it are not wired
+into the engine yet.
 
 ## 24. Card numbers in transcripts
 

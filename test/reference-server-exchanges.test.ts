@@ -45,7 +45,7 @@ const statuses = (answer: string) => [...answer.matchAll(/HTTP\/1\.1 (\d{3}) /g)
 describe("an upload that outlasts its deadline", () => {
   const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
 
-  async function setup(ctx: TestContext) {
+  async function setup(ctx: TestContext, limits: { timeoutMs?: number; activeMax?: number } = {}) {
     const t = createTestEngine();
     const documents = new MemoryDocumentStore();
     await t.records.putIntakeRecord({ recordId: "rec_1", workspaceId: t.engine.workspaceId, callId: "call_1", subjectKey: null, formId: "f", formVersion: "1", values: {}, digest: "0".repeat(64), confirmedBy: "voice", confirmedAt: "2026-01-01T00:00:00.000Z" });
@@ -59,15 +59,17 @@ describe("an upload that outlasts its deadline", () => {
       },
     };
     const logs: RequestLog[] = [];
-    const s = await serve(ctx, { uploads: { documents, scanner, ids: t.ids }, timeoutMs: 100, log: (e) => logs.push(e) }, t);
-    const { token } = await createUploadLink({ callId: "call_1", recordId: "rec_1" }, { workspaceId: t.engine.workspaceId, documents, clock: t.clock, records: t.records });
-    const send = async () => {
+    const { timeoutMs = 100, activeMax } = limits;
+    const s = await serve(ctx, { uploads: { documents, scanner, ids: t.ids, ...(activeMax === undefined ? {} : { activeMax }) }, timeoutMs, log: (e) => logs.push(e) }, t);
+    const link = async () => (await createUploadLink({ callId: "call_1", recordId: "rec_1" }, { workspaceId: t.engine.workspaceId, documents, clock: t.clock, records: t.records })).token;
+    const token = await link();
+    const send = async (to = token) => {
       const body = new FormData();
       body.append("file", new Blob([JPEG], { type: "image/jpeg" }), "photo.jpg");
-      const res = await fetch(`${s.base}/u/${token}`, { method: "POST", body });
+      const res = await fetch(`${s.base}/u/${to}`, { method: "POST", body });
       return { status: res.status, retryAfter: res.headers.get("retry-after"), html: await res.text() };
     };
-    return { t, documents, send, finish: () => finish(), scans: () => scans, logs };
+    return { t, documents, token, port: s.port, link, send, finish: () => finish(), scans: () => scans, logs };
   }
 
   it("answers a retry with the same link the outcome it kept: 201 and the same document", async (ctx) => {
@@ -100,6 +102,74 @@ describe("an upload that outlasts its deadline", () => {
     await sleep(50);
     assert.equal((await u.send()).status, 201);
     assert.equal(u.documents.documents().length, 1);
+  });
+
+  /** Starts an upload on a raw socket and leaves its body unfinished; answers once the server looked the link up. */
+  async function startUpload(u: Awaited<ReturnType<typeof setup>>, token: string) {
+    const opened = Promise.withResolvers<void>();
+    const getUploadLink = u.documents.getUploadLink.bind(u.documents);
+    u.documents.getUploadLink = async (workspaceId, tokenHash) => {
+      const link = await getUploadLink(workspaceId, tokenHash);
+      setImmediate(opened.resolve);
+      return link;
+    };
+    const socket = connect(u.port, "127.0.0.1");
+    socket.on("error", () => undefined);
+    socket.write(
+      [
+        `POST /u/${token} HTTP/1.1`,
+        "host: 127.0.0.1",
+        "content-type: multipart/form-data; boundary=hold",
+        "content-length: 1024",
+        "",
+        '--hold\r\ncontent-disposition: form-data; name="file"; filename="photo.jpg"\r\ncontent-type: image/jpeg\r\n\r\n',
+      ].join("\r\n"),
+    );
+    await opened.promise;
+    u.documents.getUploadLink = getUploadLink;
+    return socket;
+  }
+
+  it("takes one upload of a link at a time: a second one is refused while the first one's body arrives", async (ctx) => {
+    const u = await setup(ctx, { timeoutMs: 10_000 });
+    const socket = await startUpload(u, u.token);
+    const during = await u.send();
+    assert.deepEqual([during.status, during.retryAfter], [503, "10"]);
+    assert.match(during.html, /still being checked/);
+    assert.equal(u.scans(), 0, "the second one was not scanned");
+    // The first one breaks off: the link is unspent and free again.
+    socket.destroy();
+    await sleep(50);
+    const again = u.send();
+    while (u.scans() === 0) await sleep(5);
+    u.finish();
+    assert.equal((await again).status, 201);
+  });
+
+  it("takes activeMax uploads at once, and leaves the link of one more unspent", async (ctx) => {
+    const u = await setup(ctx, { timeoutMs: 10_000, activeMax: 1 });
+    const second = await u.link();
+    const socket = await startUpload(u, u.token);
+    const refused = await u.send(second);
+    assert.deepEqual([refused.status, refused.retryAfter], [503, "10"]);
+    assert.match(refused.html, /cannot take your document right now/);
+    assert.match(refused.html, /<form/, "the page still offers the form");
+    assert.equal(u.scans(), 0);
+    socket.destroy();
+    await sleep(50);
+    const again = u.send(second);
+    while (u.scans() === 0) await sleep(5);
+    u.finish();
+    assert.equal((await again).status, 201);
+  });
+
+  it("frees the place of an upload that is refused", async (ctx) => {
+    const u = await setup(ctx, { timeoutMs: 10_000, activeMax: 1 });
+    for (let i = 0; i < 3; i++) {
+      const res = await fetch(`http://127.0.0.1:${u.port}/u/${u.token}`, { method: "POST", headers: { "content-type": "multipart/form-data; boundary=x" }, body: "--x--" });
+      assert.equal(res.status, 400);
+      await res.text();
+    }
   });
 
   it("answers a retry after the link's lifetime with the refusal any used link gets", async (ctx) => {
@@ -240,11 +310,13 @@ describe("a full store of kept upload outcomes", () => {
 
   it("refuses a cap that is not a whole number from 1", () => {
     const t = createTestEngine();
-    for (const keptMax of [0, -1, 1.5, Number.NaN]) {
-      assert.throws(
-        () => createReferenceServer({ engine: t.engine, stripeSecrets: { identity: [], payments: [] }, clock: t.clock, uploads: { documents: new MemoryDocumentStore(), scanner: { scan: async () => ({ clean: true }) }, keptMax } }),
-        /uploads.keptMax must be a whole number from 1/,
-      );
+    for (const name of ["keptMax", "activeMax"]) {
+      for (const cap of [0, -1, 1.5, Number.NaN]) {
+        assert.throws(
+          () => createReferenceServer({ engine: t.engine, stripeSecrets: { identity: [], payments: [] }, clock: t.clock, uploads: { documents: new MemoryDocumentStore(), scanner: { scan: async () => ({ clean: true }) }, [name]: cap } }),
+          new RegExp(`uploads.${name} must be a whole number from 1`),
+        );
+      }
     }
   });
 });

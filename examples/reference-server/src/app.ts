@@ -138,6 +138,13 @@ export interface ReferenceServerOptions {
      * refused (503, `retry-after`) before it spends its link; a kept outcome is never dropped early.
      */
     keptMax?: number;
+    /**
+     * How many uploads are taken at once. Default 8. Each holds its whole file in memory from the
+     * first byte until the scanner has answered, so this times the links' `maxBytes` is what
+     * uploads can take. One more is refused (503, `retry-after`) before a byte of it is kept, and
+     * its link stays unspent.
+     */
+    activeMax?: number;
   };
   /** The host's own security.txt. No route when absent: there is no default. */
   securityTxt?: SecurityTxtSettings;
@@ -824,45 +831,49 @@ export function createReferenceServer(options: ReferenceServerOptions): Server {
     // The upload page is in English and French: a Spanish link (#122) gets the English page.
     const locale: PageLocale = lang ?? (Object.hasOwn(PAGE_TEXT, link.locale) ? (link.locale as PageLocale) : "en");
     if (method === "GET") return uploadPage(200, locale, null, link);
-    let body: Buffer;
-    try {
-      body = await readBytes(req, link.maxBytes + MULTIPART_OVERHEAD_BYTES);
-    } catch (error) {
-      if (error instanceof HttpError && error.status === 413) return uploadPage(413, locale, "too_large", link);
-      throw error;
-    }
-    const file = filePart(body, req.headers["content-type"] ?? "");
-    if (file === null) return uploadPage(400, locale, "empty", link);
-    // Checked again: another upload on this link may have started while this body arrived.
+    // Checked again: another upload on this link may have started while the link was looked up. From
+    // here to `keepUpload` nothing waits, so of two uploads on one link only one is read.
     const key = sha256Hex(token);
     const started = keptUpload(key);
     if (started !== undefined) return keptUploadPage(started, lang ?? started.locale);
+    const busy = (seconds: number): Page => ({ ...uploadPage(503, locale, "busy", link), headers: { "retry-after": String(seconds) } });
+    if (activeUploads >= activeMax) return busy(Math.ceil(timeoutMs / 1000));
     const kept: KeptUpload = { expires: Date.parse(link.expiresAt), locale, result: null };
-    // No room: refused before the link is claimed, so it is left unspent and nothing is scanned.
+    // No room: refused before the body is read and the link is claimed, so it is left unspent.
     const full = keepUpload(key, kept);
-    if (full !== null) return { ...uploadPage(503, locale, "busy", link), headers: { "retry-after": String(full) } };
-    let result: UploadResult;
+    if (full !== null) return busy(full);
+    activeUploads += 1;
     try {
-      result = await acceptUpload({ token, contentType: file.contentType, bytes: file.bytes }, { ...context, ids: uploads.ids ?? randomIds, scanner: uploads.scanner });
-    } catch (error) {
-      forgetUpload(key, kept);
-      throw error;
+      let body: Buffer;
+      try {
+        body = await readBytes(req, link.maxBytes + MULTIPART_OVERHEAD_BYTES);
+      } catch (error) {
+        if (error instanceof HttpError && error.status === 413) return uploadPage(413, locale, "too_large", link);
+        throw error;
+      }
+      const file = filePart(body, req.headers["content-type"] ?? "");
+      if (file === null) return uploadPage(400, locale, "empty", link);
+      const result = await acceptUpload({ token, contentType: file.contentType, bytes: file.bytes }, { ...context, ids: uploads.ids ?? randomIds, scanner: uploads.scanner });
+      // Kept only when this upload spent the link: it was stored, or the scanner refused or failed it.
+      // Kept even when the deadline has answered already, so the client's retry learns the outcome.
+      if (result.ok || result.reason === "scan_refused" || result.reason === "scan_failed") kept.result = result;
+      return uploadResultPage(result, locale, link);
+    } finally {
+      activeUploads -= 1;
+      if (kept.result === null) forgetUpload(key, kept);
     }
-    // Kept only when this upload spent the link: it was stored, or the scanner refused or failed it.
-    // Kept even when the deadline has answered already, so the client's retry learns the outcome.
-    if (result.ok || result.reason === "scan_refused" || result.reason === "scan_failed") kept.result = result;
-    else forgetUpload(key, kept);
-    return uploadResultPage(result, locale, link);
   }
 
   /**
    * The outcome of each upload that spent its link, by the token's hash, until the link would have
    * expired: an upload can outlast the deadline after its link is spent, and the client's retry
-   * with the same link then gets that outcome, not "link used". `result` is null while the upload
-   * still runs. At most `keptMax` at once.
+   * with the same link then gets that outcome, not "link used". Kept from before the body is read;
+   * `result` is null while the upload still runs. At most `keptMax` at once.
    */
   const keptMax = options.uploads === undefined ? KEPT_UPLOADS_MAX : wholeFrom1("uploads.keptMax", options.uploads.keptMax ?? KEPT_UPLOADS_MAX);
+  const activeMax = options.uploads === undefined ? ACTIVE_UPLOADS_MAX : wholeFrom1("uploads.activeMax", options.uploads.activeMax ?? ACTIVE_UPLOADS_MAX);
   const keptUploads = new Map<string, KeptUpload>();
+  let activeUploads = 0;
 
   function keptUpload(key: string): KeptUpload | undefined {
     const kept = keptUploads.get(key);
@@ -1315,7 +1326,7 @@ function readBytes(req: IncomingMessage, max: number): Promise<Buffer> {
   });
 }
 
-/** An upload that spent its link: its outcome, null while it runs, kept until the link's expiry. */
+/** An upload: its outcome, null while it runs, kept until the link's expiry when it spent the link. */
 interface KeptUpload {
   expires: number;
   locale: PageLocale;
@@ -1324,6 +1335,9 @@ interface KeptUpload {
 
 /** Kept outcomes at once by default; a link lives 30 minutes, so this is a rate of uploads, not a total. */
 const KEPT_UPLOADS_MAX = 10_000;
+
+/** Uploads taken at once by default: with the default 10 MiB per link, about 80 MiB of files. */
+const ACTIVE_UPLOADS_MAX = 8;
 
 /** The page for an upload's result: a spent link shows no form. */
 function uploadResultPage(result: UploadResult, locale: PageLocale, link: { allowedTypes: DocumentType[]; maxBytes: number } | null): Page {
