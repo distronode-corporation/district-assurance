@@ -37,6 +37,7 @@ src/cli/                   `district-assurance simulate`.
 schema/                    The JSON schema for FlowConfig.
 examples/reference-server/ The small reference server, the demo and the browser demo.
 examples/modules/          Callback, an example outside module.
+examples/flows/            A sample FlowConfig, for the simulator.
 test/                      `node:test` suites, one file per area, with the property and fuzz suites.
 bench/                     The benchmarks (BENCHMARKS.md).
 scripts/                   The build's clean step, the audit pack, the release notes and the

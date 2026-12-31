@@ -345,6 +345,16 @@ describe("simulate: the command line", () => {
     assert.equal((await run(["--help", "--key"])).code, 2, "an unknown option is still bad usage");
   });
 
+  it("runs the README's Quick start line as written, on the sample config in examples/flows", async () => {
+    const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+    const args = /^npm run simulate -- (\S+) (--flow \S+ --script \S+)/m.exec(readme)!;
+    assert.equal(args[1], "examples/flows/deposit.json");
+    const { code, out, err } = await run(["simulate", fileURLToPath(new URL(`../${args[1]}`, import.meta.url)), ...args[2]!.split(" ")]);
+    assert.deepEqual([code, err], [0, []]);
+    assert.ok(out.includes("flow: completed"));
+    assert.ok(out.includes("receipt: signature valid against the engine's key set: true"));
+  });
+
   it("every printed line has its place: a heading, a caller action, a decision or refusal, an event, or the receipt", async () => {
     for (const [flow, script] of [["deposit", "pass"], ["photo", "lockout"]] as const) {
       const out = await simulate(flow, script);

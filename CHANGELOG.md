@@ -90,6 +90,8 @@ go through quietly now refuse with a clear error; each is listed below with what
   not part of the public API.
 - **Help for the simulator.** `district-assurance --help` (or `-h`) prints the usage, the built-in
   scripts and the exit codes, and exits 0 instead of 2 (#232).
+- **A sample config to start from.** `examples/flows/deposit.json` is a small FlowConfig with one
+  flow, and the Quick start's `npm run simulate` line now runs on it as written (#233).
 
 ### Changed
 

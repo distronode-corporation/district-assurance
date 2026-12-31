@@ -57,7 +57,7 @@ npm run test:coverage # 100% lines, statements, functions and branches in every 
 npm run demo          # four scripted calls, end to end, on fake adapters and loopback servers
 npm run ui            # the same calls in a browser, step by step, on http://127.0.0.1:8787/
 npm run demo:e2e      # the browser demo with a real Stripe Checkout in test mode (below)
-npm run simulate -- config.json --flow deposit --script pass   # one flow of your own config
+npm run simulate -- examples/flows/deposit.json --flow deposit --script pass   # one flow of a config: the sample, or your own
 ```
 
 `npm run simulate` (the `district-assurance simulate` command in the published package) runs
