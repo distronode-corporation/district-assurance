@@ -10,7 +10,8 @@ import { describe, it } from "node:test";
 import { validateConfig } from "../src/core/config.ts";
 import { formatAmount } from "../src/pay/amount.ts";
 import { validateAmount } from "../src/pay/payment.ts";
-import type { TestEngine } from "../src/testing/index.ts";
+import type { PaylinkSlice } from "../src/pay/paylink.ts";
+import { FakeSavedCards, type TestEngine } from "../src/testing/index.ts";
 import { confirmAmount, rejects, setup, testConfig, verifiedCall } from "./helpers.ts";
 
 const request = { amountMinor: 500_000, currency: "isk", description: "Deposit", amountSource: "price_list" as const };
@@ -152,4 +153,86 @@ describe("currency decimals: partial refunds", () => {
       assert.equal((await refund(old.amountMinor - first, 2)).refundedMinor, old.amountMinor);
     }
   });
+});
+
+/** Changes Paylink's part of a saved call, as a call saved by the engine before the currency table holds it. */
+async function saveAsBefore(t: TestEngine, callId: string, change: (paylink: PaylinkSlice) => void): Promise<void> {
+  const saved = (await t.sessions.get("ws_test", callId))!;
+  const record = structuredClone(saved.record) as unknown as { modules: { paylink: PaylinkSlice } };
+  change(record.modules.paylink);
+  assert.equal((await t.sessions.compareAndSet("ws_test", callId, saved.version, record as never)).ok, true);
+}
+
+describe("currency decimals: a payment request saved before the table and never sent", () => {
+  /** A request reserved, whose link the provider then failed to create, holding `old` as its amount. */
+  async function unsent(old: { amountMinor: number; currency: string }) {
+    const t = setup();
+    const callId = await verifiedCall(t);
+    await confirmAmount(t.engine, callId, request);
+    const createLink = t.payments.createLink.bind(t.payments);
+    let asked = 0;
+    t.payments.createLink = async () => {
+      asked++;
+      throw new Error("provider down");
+    };
+    await assert.rejects(t.engine.requestPayment(callId, request), /provider down/);
+    t.payments.createLink = async (input) => {
+      asked++;
+      return createLink(input);
+    };
+    await saveAsBefore(t, callId, (paylink) => Object.assign(paylink.payments[0]!, old));
+    asked = 0;
+    return { t, callId, asked: () => asked };
+  }
+
+  for (const [name, old, why] of [
+    ["a currency not in the table", { amountMinor: 5001, currency: "zzz" }, /decimals.*cancel/],
+    ["a fraction its currency does not allow", { amountMinor: 15_050, currency: "huf" }, /multiple of 100 in huf.*cancel/],
+  ] as const) {
+    it(`is not resumed with ${name}: the provider is never asked, and it can be cancelled`, async () => {
+      const { t, callId, asked } = await unsent(old);
+      const entries = (await t.ledger.list()).length;
+      const texts = t.messages.sent.length;
+      for (const input of [undefined, { ...request, ...old }]) await assert.rejects(t.engine.requestPayment(callId, input), rejects("invalid_input", why));
+      assert.deepEqual([asked(), t.messages.sent.length, (await t.ledger.list()).length], [0, texts, entries], "nothing asked, texted or written");
+      const { paymentId } = (await t.engine.payments(callId)).links[0]!;
+      assert.deepEqual(await t.engine.cancelPaymentLink(callId, paymentId), { paymentId, status: "expired" });
+      assert.equal((await t.engine.state(callId)).phase, "open");
+      // The caller can pay after all, for an amount that is allowed.
+      await confirmAmount(t.engine, callId, request);
+      assert.equal((await t.engine.requestPayment(callId, request)).status, "open");
+    });
+  }
+
+  it("is resumed as before when its currency and amount are allowed", async () => {
+    const { t, callId, asked } = await unsent({ amountMinor: 15_000, currency: "cad" });
+    assert.equal((await t.engine.requestPayment(callId)).status, "open");
+    assert.equal(asked(), 1);
+  });
+});
+
+describe("currency decimals: an amount read back before the table", () => {
+  const card = testConfig((c) => {
+    c.policy.scopes["payment.saved_card"] = 2;
+    c.modules.paylink = { settings: { savedCardCharges: true } };
+  });
+
+  for (const confirmed of [true, false]) {
+    it(`is read back again before a link or a charge when it was ${confirmed ? "confirmed" : "waiting for its yes"} then`, async () => {
+      const savedCards = new FakeSavedCards();
+      const t = setup({ config: card, adapters: { savedCards } });
+      const callId = await verifiedCall(t);
+      const heard = await t.engine.readBackPayment(callId, request);
+      if (confirmed) await t.engine.confirmPaymentAmount(callId, { digest: heard.digest, confirmedBy: "voice" });
+      await saveAsBefore(t, callId, (paylink) => delete paylink.quote!.currencyFormat);
+      const again = rejects("precondition_failed", /read.* back again/);
+      const entries = (await t.ledger.list()).length;
+      await assert.rejects(t.engine.confirmPaymentAmount(callId, { digest: heard.digest, confirmedBy: "voice" }), again);
+      await assert.rejects(t.engine.requestPayment(callId, request), again);
+      await assert.rejects(t.engine.chargeSavedCard(callId, request), again);
+      assert.deepEqual([t.payments.created.length, savedCards.charged.length, (await t.ledger.list()).length], [0, 0, entries]);
+      await confirmAmount(t.engine, callId, request);
+      assert.equal((await t.engine.requestPayment(callId, request)).status, "open");
+    });
+  }
 });

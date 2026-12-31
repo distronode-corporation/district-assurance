@@ -31,6 +31,12 @@ export interface AmountQuote {
   digest: string;
   readAt: string;
   confirmedAt: string | null;
+  /**
+   * How the amount was said: 1 is with the decimals of the currency table (`currencyRule`). Absent on
+   * an amount read back before the table, which may have been said 100 times too high: it is never
+   * confirmed or paid, only read back again.
+   */
+  currencyFormat?: 1;
 }
 
 export interface AmountReadBack {

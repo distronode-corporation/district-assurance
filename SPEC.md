@@ -2100,10 +2100,15 @@ every read-back, text, email and receipt page shows it with that unit's decimals
 
 A currency that is not in the table, and an amount that is not a multiple of its currency's step,
 are refused when they are validated (`pay.currency_unknown` and `pay.amount_step` in a config,
-`invalid_input` on a call), before anything is said, texted or charged. A partial refund keeps to
-the same step, unless it is all that is left; a payment in a currency no longer in the table can
-still be refunded. `formatAmount` throws `invalid_input` for a currency that is not in the table.
-Refund and dispute updates are recorded in the currency the provider names, in the table or not.
+`invalid_input` on a call), before anything is said, texted or charged. That holds for a request
+saved before the table and never sent, too: resuming it is refused before the provider is asked, and
+it can still be cancelled. An amount read back before the table may have been said 100 times too
+high, so it is refused (`precondition_failed`), confirmed or not, until it is read back again. A
+partial refund keeps to the same step, unless it is all that is left; a payment in a currency no
+longer in the table can still be refunded. `formatAmount` throws `invalid_input` for a currency that
+is not in the table; the reference server's receipt page then shows the recorded number with "minor
+units". Refund and dispute updates are recorded in the currency the provider names, in the table or
+not.
 
 **Channels: text or email (0.3.0).** A link goes by text to the number on file, as before, or by
 email to the address the call kept for the subject, the same one a receipt email goes
