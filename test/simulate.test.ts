@@ -333,6 +333,18 @@ describe("simulate: the command line", () => {
     assert.equal(unknown.err[1], USAGE);
   });
 
+  it("prints the usage, the scripts and the exit codes for --help and -h, and exits 0", async () => {
+    for (const args of [["--help"], ["-h"], ["simulate", "--help"], ["simulate", "c.json", "-h", "--flow", "f"]]) {
+      const result = await run(args);
+      assert.equal(result.code, 0, args.join(" "));
+      assert.deepEqual(result.err, []);
+      assert.equal(result.out[0], USAGE);
+      for (const name of Object.keys(BUILT_IN_SCRIPTS)) assert.ok(result.out.some((line) => line.startsWith(`  ${name} `)), name);
+      for (const code of [0, 1, 2, 3]) assert.ok(result.out.some((line) => line.startsWith(`  ${code}  `)), `exit code ${code}`);
+    }
+    assert.equal((await run(["--help", "--key"])).code, 2, "an unknown option is still bad usage");
+  });
+
   it("every printed line has its place: a heading, a caller action, a decision or refusal, an event, or the receipt", async () => {
     for (const [flow, script] of [["deposit", "pass"], ["photo", "lockout"]] as const) {
       const out = await simulate(flow, script);

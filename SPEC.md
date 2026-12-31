@@ -3544,7 +3544,8 @@ is `src/cli/simulate.ts`.
   there to run)
   or when `validateConfig` finds a problem; an outside module listed with `enabled: false` is left
   out. A flow the config does not have, or a script that is neither built in nor a valid file, is
-  refused the same way. Bad arguments print the usage and exit 2. A flow that ran exits 0, whether
+  refused the same way. Bad arguments print the usage and exit 2; `--help` or `-h` prints the usage, the
+  built-in scripts and the exit codes to standard output and exits 0. A flow that ran exits 0, whether
   it completed or failed. Every built-in step type and factor has a scripted caller. A step the
   simulator has no caller for (a type another module adds) prints `step <type> is not simulated`,
   and a `badge.verify` step that lists a factor plug-in prints `step badge.verify factor <kind> is
