@@ -12,7 +12,7 @@ import type { JsonValue } from "./canonical.ts";
 import { EngineError } from "./errors.ts";
 import { problemMessage, type AssuranceModule, type FlowStep, type ModuleRegistry, type StepContext, type ValidationProblem } from "./module.ts";
 import { amountOver, scopeClass, stepAmount, validatePolicy, type VerificationPolicy } from "./policy.ts";
-import { isIntegerIn, isObject, unknownKeys } from "./shape.ts";
+import { isDenseArray, isIntegerIn, isObject, unknownKeys } from "./shape.ts";
 
 export const FLOW_CONFIG_VERSION = 1;
 
@@ -84,11 +84,22 @@ export function moduleEnabled(config: FlowConfig, registry: ModuleRegistry, name
 
 /**
  * Every problem with a config, as sentences that start with the path of what is wrong. An empty
- * list means an engine with this registry can run it. Never throws, whatever the input. The same
+ * list means an engine with this registry can run it. Never throws, whatever the input: a missing
+ * registry is a problem too. The registry is the engine's own (`engine.registry`), or, where no engine
+ * runs, `new ModuleRegistry({ modules: builtInModules(), adapters, capabilities })`. The same
  * problems in the structured form are `configProblems`.
  */
 export function validateConfig(config: unknown, registry: ModuleRegistry): string[] {
   return configProblems(config, registry).map((p) => p.message);
+}
+
+/**
+ * Whether a value answers what a check asks of a registry. By its methods, not its class: a host with
+ * two copies of this package may hold the other copy's.
+ */
+function isRegistry(value: unknown): value is ModuleRegistry {
+  if (!isObject(value)) return false;
+  return ["get", "list", "stepOwner", "factorKinds", "scopeClasses"].every((method) => typeof value[method] === "function") && isObject(value.adapters) && typeof value.adapters.has === "function" && isObject(value.capabilities);
 }
 
 /** A module validator's problem, wrapped with the path and prefix composed here: the code and sentence stay its own. */
@@ -105,6 +116,9 @@ function at(path: string, prefix: string, value: ValidationProblem, code: string
  */
 export function configProblems(config: unknown, registry: ModuleRegistry): ConfigProblem[] {
   if (!isObject(config)) return [{ path: "", code: "config.not_an_object", params: {}, message: "the config must be an object" }];
+  if (!isRegistry(registry)) {
+    return [{ path: "", code: "config.no_registry", params: {}, message: "no registry to check the config against: give engine.registry, or a new ModuleRegistry with the modules and adapters the engine will have" }];
+  }
   // Config text reaches ledger entries, receipts and digests, all canonical JSON, which refuses a
   // lone surrogate: a config holding one is refused here, not in the middle of a call.
   const problems: ConfigProblem[] = loneSurrogates(config, "").map((p) => ({ path: p, code: "config.lone_surrogate", params: {}, message: `${p}: holds a lone surrogate, which is not Unicode text` }));
@@ -176,6 +190,11 @@ export function configProblems(config: unknown, registry: ModuleRegistry): Confi
     }
     for (const key of unknownKeys(flow, ["summary", "steps"])) problems.push({ path: `${path}.${key}`, code: "flow.unknown_field", params: { flow: name, key }, message: `${path}.${key}: not a flow field` });
     if (flow.summary !== undefined && typeof flow.summary !== "string") problems.push({ path: `${path}.summary`, code: "flow.summary", params: { flow: name }, message: `${path}.summary: must be a string` });
+    // `forEach` below skips a hole, which a started flow would then read as a step.
+    if (!isDenseArray(flow.steps)) {
+      problems.push({ path: `${path}.steps`, code: "flow.steps_sparse", params: { flow: name }, message: `${path}.steps: must be a list of steps with no holes` });
+      continue;
+    }
     let level = 0;
     let granted: string[] | null = null;
     const owners = new Set<AssuranceModule>();

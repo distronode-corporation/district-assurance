@@ -251,6 +251,23 @@ export async function refundPayment(rt: EngineRuntime, input: RefundInput): Prom
 }
 
 /**
+ * Whether the fields a dispute and a refund update share are ones a provider's event could hold: an
+ * id, a payment intent or null, a whole amount, a lower-case currency and, when given, an account.
+ */
+function isProviderOutcome(id: unknown, paymentIntentId: unknown, amountMinor: unknown, currency: unknown, account: unknown): boolean {
+  return (
+    typeof id === "string" &&
+    id !== "" &&
+    (paymentIntentId === null || typeof paymentIntentId === "string") &&
+    Number.isSafeInteger(amountMinor) &&
+    (amountMinor as number) >= 0 &&
+    typeof currency === "string" &&
+    /^[a-z]{3}$/.test(currency) &&
+    (account === undefined || typeof account === "string")
+  );
+}
+
+/**
  * A dispute event from the verified payments webhook, recorded against the payment its payment
  * intent was bound to, after the call ended too. A connected account's event is ignored and written
  * down (a platform payment's disputes come from the platform's own account). A dispute that was won
@@ -262,17 +279,11 @@ export async function applyDisputeOutcome(rt: EngineRuntime, outcome: DisputeOut
   // What the parser would never produce from a provider's event is refused before any lookup: the
   // status decides whether refunds are blocked, and every field goes into the ledger.
   if (
-    typeof disputeId !== "string" ||
-    disputeId === "" ||
-    (paymentIntentId !== null && typeof paymentIntentId !== "string") ||
+    !isProviderOutcome(disputeId, paymentIntentId, amountMinor, currency, account) ||
     !(DISPUTE_STATUSES as readonly unknown[]).includes(status) ||
-    !Number.isSafeInteger(amountMinor) ||
-    amountMinor < 0 ||
-    typeof currency !== "string" ||
-    !/^[a-z]{3}$/.test(currency) ||
     (occurredAt !== undefined && (typeof occurredAt !== "string" || !Number.isFinite(Date.parse(occurredAt))))
   ) {
-    throw new EngineError("invalid_input", "a dispute outcome is a dispute id, a payment intent or null, a known status, a whole amount, a lower-case currency and, if any, a time");
+    throw new EngineError("invalid_input", "a dispute outcome is a dispute id, a payment intent or null, a known status, a whole amount, a lower-case currency and, if any, an account and a time");
   }
   if (paymentIntentId === null) return { applied: false };
   const callId = await rt.resolveRef(paymentIntentRef(paymentIntentId));
@@ -344,17 +355,7 @@ export type RefundApplied = { applied: false; unbound?: true } | { applied: true
 export async function applyRefundOutcome(rt: EngineRuntime, outcome: RefundOutcome): Promise<RefundApplied> {
   // Read once: the ids looked up are the ones searched, and the status compared is the one recorded.
   const { providerRef, paymentIntentId, status, amountMinor, currency, account } = outcome;
-  if (
-    typeof providerRef !== "string" ||
-    providerRef === "" ||
-    (paymentIntentId !== null && typeof paymentIntentId !== "string") ||
-    !(PROVIDER_REFUND_STATUSES as readonly unknown[]).includes(status) ||
-    !Number.isSafeInteger(amountMinor) ||
-    amountMinor < 0 ||
-    typeof currency !== "string" ||
-    !/^[a-z]{3}$/.test(currency) ||
-    (account !== undefined && typeof account !== "string")
-  ) {
+  if (!isProviderOutcome(providerRef, paymentIntentId, amountMinor, currency, account) || !(PROVIDER_REFUND_STATUSES as readonly unknown[]).includes(status)) {
     throw new EngineError("invalid_input", "a refund outcome is a refund id, a payment intent or null, a known status, a whole amount, a lower-case currency and, if any, an account");
   }
   if (paymentIntentId === null) return { applied: false };

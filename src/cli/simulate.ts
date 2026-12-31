@@ -25,12 +25,12 @@ import type { EngineEvent } from "../core/events.ts";
 import type { FlowStep } from "../core/module.ts";
 import type { SpokenFormat } from "../core/policy.ts";
 import { isObject, unknownKeys } from "../core/shape.ts";
-import type { IntakeField, IntakeForm } from "../file/intake.ts";
+import { isShown, missingRequired, normaliseFieldValue, type FieldValue, type IntakeField, type IntakeForm } from "../file/intake.ts";
 import type { StepUpSettings } from "../gate/step-up.ts";
 import { BUILT_IN_MODULES } from "../modules.ts";
 import type { PaymentOutcome } from "../pay/payment.ts";
 import { verifyReceipt } from "../prove/receipt.ts";
-import { FakeAccessController, TEST_KNOWLEDGE_KEY, createTestEngine, testSubject, type TestEngine } from "../testing/index.ts";
+import { FakeAccessController, FakeFieldCipher, TEST_KNOWLEDGE_KEY, createTestEngine, testSubject, type TestEngine } from "../testing/index.ts";
 import type { BadgeSettings } from "../verify/factors.ts";
 import { lockState, lockoutOf } from "../verify/counters.ts";
 import { subjectKeyFor } from "../verify/knowledge.ts";
@@ -58,6 +58,8 @@ export interface CallerScript {
   callback: "confirmed" | "not_confirmed";
   /** What the door's controller does with an access grant: opens the door, or refuses it. */
   door: "opens" | "refuses";
+  /** What the caller answers at an intake field, by its key; a field not named here gets a sample value. */
+  answers: Readonly<Record<string, string>>;
 }
 
 const PASS: CallerScript = {
@@ -72,6 +74,7 @@ const PASS: CallerScript = {
   spoken: "right",
   callback: "confirmed",
   door: "opens",
+  answers: {},
 };
 
 /** The built-in scripts, by name. */
@@ -110,6 +113,10 @@ export function parseCallerScript(value: unknown): { script: CallerScript; probl
   }
   for (const [key, allowed] of Object.entries(CHOICES)) {
     if (value[key] !== undefined && !allowed.includes(value[key] as string)) problems.push(`${key}: must be one of ${allowed.join(", ")}`);
+  }
+  const answers = value.answers;
+  if (answers !== undefined && !(isObject(answers) && Object.values(answers).every((answer) => typeof answer === "string"))) {
+    problems.push("answers: must be an object from an intake field's key to the text the caller answers");
   }
   if (problems.length > 0) return { script: null, problems };
   return { script: { ...PASS, summary: "a script from a file", ...(value as Partial<CallerScript>) }, problems: [] };
@@ -154,10 +161,64 @@ const SPOKEN: Readonly<Record<SpokenFormat, { value: string; right: string; wron
   reference: { value: "AB12CD", right: "alpha bravo one two charlie delta", wrong: "alpha bravo one two charlie echo" },
 };
 const SAMPLE_VALUES: Readonly<Record<string, string>> = { text: "A simulated answer", number: "1", date: "2026-01-01", yes_no: "yes" };
-/** A sample answer the field accepts: a text answer is cut to the field's `maxLength` (at least one character). */
-function sampleValue(field: IntakeField): string {
+/** The usual answer for a field: a text answer is cut to the field's `maxLength` (at least one character). */
+function usualValue(field: IntakeField): string {
   const sample = SAMPLE_VALUES[field.type]!;
   return field.type === "text" ? sample.slice(0, Math.max(1, field.maxLength ?? sample.length)) : sample;
+}
+/**
+ * An answer the field accepts: the usual one, or for a number or a date the smallest or the largest
+ * value allowed. Null when the field accepts none of them (a text pattern, most often).
+ */
+function sampleValue(field: IntakeField): string | null {
+  const samples = field.type === "text" ? [usualValue(field)] : [usualValue(field), String(field.min), String(field.max)];
+  return samples.find((value) => normaliseFieldValue(field, value).ok) ?? null;
+}
+
+interface FormAnswers {
+  /** Each field and what the caller answers, in the order asked: a field another one shows comes after it. */
+  answers: Array<{ field: IntakeField; raw: string }>;
+  /** The required fields, asked on this call, that neither the script nor a sample answers. */
+  unanswered: string[];
+}
+
+/** The script's own answer for a field, or null. */
+function scriptedAnswer(script: CallerScript, field: IntakeField): string | null {
+  return Object.hasOwn(script.answers, field.key) ? script.answers[field.key]! : null;
+}
+
+/** What the scripted caller answers at each field of a form: the script's own answer, or a sample. */
+function formAnswers(form: IntakeForm, script: CallerScript): FormAnswers {
+  const values: Record<string, FieldValue> = {};
+  const answers: FormAnswers["answers"] = [];
+  const unanswered: string[] = [];
+  const waiting = [...form.fields];
+  while (waiting.length > 0) {
+    // The fields nothing shows come last: the caller answers them too, and the engine refuses it.
+    const next = waiting.findIndex((field) => isShown(form, values, field));
+    const field = waiting.splice(Math.max(next, 0), 1)[0]!;
+    const answer = scriptedAnswer(script, field) ?? sampleValue(field);
+    if (answer === null && next !== -1 && field.required) unanswered.push(field.key);
+    const raw = answer ?? usualValue(field);
+    const result = normaliseFieldValue(field, raw);
+    if (result.ok && next !== -1) values[field.key] = result.value;
+    answers.push({ field, raw });
+  }
+  // A value at a bound can show a required field that no sample fits. If the usual answers, in the
+  // form's order, file the form without it, the caller gives those.
+  const usual = unanswered.length > 0 ? usualAnswers(form, script) : null;
+  return usual === null ? { answers, unanswered } : { answers: usual, unanswered: [] };
+}
+
+/** The usual answers, in the form's order, or null when they do not file the form. */
+function usualAnswers(form: IntakeForm, script: CallerScript): FormAnswers["answers"] | null {
+  const values: Record<string, FieldValue> = {};
+  const answers = form.fields.map((field) => ({ field, raw: scriptedAnswer(script, field) ?? usualValue(field) }));
+  for (const { field, raw } of answers) {
+    const result = normaliseFieldValue(field, raw);
+    if (result.ok && isShown(form, values, field)) values[field.key] = result.value;
+  }
+  return missingRequired(form, values).length === 0 ? answers : null;
 }
 const OUTCOMES: Readonly<Record<CallerScript["payment"], ReadonlyArray<(linkId: string) => PaymentOutcome>>> = {
   paid: [(linkId) => ({ kind: "completed", linkId, paymentStatus: "paid" })],
@@ -274,6 +335,11 @@ async function textCode(run: Run): Promise<void> {
   });
 }
 
+/** The form a `dossier.collect` step names. */
+function formOf(config: FlowConfig, step: FlowStep): IntakeForm {
+  return (config.modules.dossier!.settings as unknown as { forms: IntakeForm[] }).forms.find((form) => form.formId === step.form)!;
+}
+
 const STEP_ACTIONS: Readonly<Record<string, (run: Run, step: FlowStep) => Promise<void>>> = {
   async "badge.verify"(run, step) {
     const { engine } = run.t;
@@ -327,16 +393,19 @@ const STEP_ACTIONS: Readonly<Record<string, (run: Run, step: FlowStep) => Promis
 
   async "dossier.collect"(run, step) {
     const { engine } = run.t;
-    const forms = (run.config.modules.dossier!.settings as unknown as { forms: IntakeForm[] }).forms;
-    const form = forms.find((f) => f.formId === step.form)!;
+    const form = formOf(run.config, step);
+    const { answers, unanswered } = formAnswers(form, run.script);
+    // The run goes on with the usual sample: the form refuses it, and a flow it holds up is abandoned.
+    for (const key of unanswered) run.line(`  note: no sample value fits the required field ${key}; give its answer under answers in a script file`);
     await act(run, `starts the ${form.formId} form`, async () => {
       await engine.startIntake(run.callId, form.formId);
       return `form ${form.formId} version ${form.version} open`;
     });
-    for (const field of form.fields) {
+    for (const { field, raw } of answers) {
       await act(run, `answers ${field.key} (${field.type})`, async () => {
-        const result = await engine.setIntakeField(run.callId, field.key, sampleValue(field));
-        return `normalised: ${canonicalJson(result)}`;
+        const result = await engine.setIntakeField(run.callId, field.key, raw);
+        // A sensitive value is not printed, as no event, receipt or log ever holds it.
+        return `normalised: ${canonicalJson(result.ok && field.sensitive === true ? { ok: true, sensitive: true } : result)}`;
       });
     }
     await act(run, "confirms the read-back", async () => {
@@ -437,6 +506,9 @@ export async function simulate(t: TestEngine, lines: string[], config: FlowConfi
   const steps = config.flows[flow]!.steps;
   line(`simulate: flow ${flow}, steps: ${steps.length}, config revision ${config.revision}`);
   line(`script: ${scriptName}: ${script.summary}`);
+  // Most often a typo in the script. The key only: the answer may be meant for a sensitive field.
+  const asked = new Set(steps.filter((step) => step.type === "dossier.collect").flatMap((step) => formOf(config, step).fields.map((field) => field.key)));
+  for (const key of Object.keys(script.answers)) if (!asked.has(key)) line(terminalSafe(`note: answers.${key} matches no field of this flow's forms`));
   line("call: started");
   const { callId } = await t.engine.startCall({ flow });
   const run: Run = { t, config, script, callId, pin, line };
@@ -476,12 +548,13 @@ export async function simulate(t: TestEngine, lines: string[], config: FlowConfi
 
 /**
  * A fresh engine on the fakes, which prints every event to `lines` as it is appended to the ledger.
- * The fake door answers as every access controller named in `controllers` (`door` by default).
+ * The fake door answers as every access controller named in `controllers` (`door` by default), and a
+ * fake field cipher stands in for the host's, so a form with a sensitive field runs.
  */
 export function simulationEngine(lines: string[], controllers: readonly string[] = ["door"]): TestEngine {
   const door = new FakeAccessController();
   const access = Object.fromEntries(controllers.map((name) => [name, door]));
-  const t = createTestEngine({ onEvent: (event: EngineEvent) => lines.push(`    event ${event.name} (${event.actor}) ${canonicalJson(event.detail)}`), adapters: { access } });
+  const t = createTestEngine({ onEvent: (event: EngineEvent) => lines.push(`    event ${event.name} (${event.actor}) ${canonicalJson(event.detail)}`), adapters: { access, fieldCipher: new FakeFieldCipher() } });
   return { ...t, door };
 }
 

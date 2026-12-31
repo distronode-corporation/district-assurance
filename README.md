@@ -72,6 +72,11 @@ no scripted caller for (a step an outside module adds, or a `badge.verify` step 
 plug-in): every built-in step type and factor has one. Exit 3 is not
 a refusal: the run stops at that step, ends the call and prints what it did up to there.
 
+The simulated caller gives each intake field a sample value. Where no sample fits a required field,
+as with most `pattern`s, the run names the field, the form is not filed, and the flow ends abandoned
+with exit code 0. Give the answer in a script file, for example
+`{"answers": {"postcode": "K1A 0B1"}}`.
+
 The demo runs `owner-command` first: the owner of a line keys a PIN, on two engines that share one
 session store as two processes of a host would; one wrong PIN, then the right one, and a grant for
 owner commands only. Then `deposit`: a made-up caller is verified to level 2 by keypad and a
@@ -117,7 +122,8 @@ from a webhook, so there is nothing to forward and no `stripe listen` to run.
 npm install district-assurance
 ```
 
-Node.js 24.19 or later. The package has four entry points: `district-assurance` (the engine),
+Node.js 24.19 or later. On a version without `crypto.argon2` (before 24.7), loading the package fails
+with an error that names the version it needs. The package has four entry points: `district-assurance` (the engine),
 `district-assurance/testing` (fakes and test helpers), `district-assurance/stripe` and
 `district-assurance/carrier` (described under [Using the engine](#using-the-engine)), plus the
 JSON schema for FlowConfig, `district-assurance/schema/flow-config.v1.json`. It also installs the
@@ -268,6 +274,21 @@ access can never go below level 2, whatever a scope is called, and level 2 alway
 that is not something the caller knows. Pay by link is level 2 by default. There is no
 configuration UI: config and API come first.
 
+The registry says which modules and adapters the engine has. On a running engine it is
+`engine.registry`. Where none runs, such as the service that saves configs, build one with the names
+of the adapters your engine will have; one you leave out is reported as missing:
+
+```ts
+import { ModuleRegistry, builtInModules, validateConfig } from "district-assurance";
+
+const registry = new ModuleRegistry({
+  modules: builtInModules(), // and any outside module of yours
+  adapters: ["ledger", "sessions", "counters", "records", "carrier", "identity", "messages", "payments", "signer", "access", "accessSigner"],
+  capabilities: { payments: payments.capabilities, access: { controllers: ["lobby"] } }, // what those adapters declare
+});
+const problems = validateConfig(config, registry); // [] when the config can be saved
+```
+
 This config turns Gate on, so the engine needs Gate's adapters: its door controllers (`access`)
 and its grant signer (`accessSigner`), as in "Using the engine" below. The validator refuses the
 config without them, or with a target naming a controller the engine does not have.
@@ -315,6 +336,47 @@ engine's clock if that is not the wall clock. ⚠️ Pass it a client in the sam
 the mode it is built for), and a client of the other mode would create the session at Stripe before
 the adapter refuses the answer. Your host keeps the accounts, the keys,
 the rate limits and the country policy (SPEC sections 31 and 32).
+
+### The adapters a host writes
+
+Each adapter is an interface that `district-assurance` exports. The first column is its name in
+`adapters`. Write only the ones your config needs: a config that needs a missing one is refused.
+
+| Name | Interface | Needed by |
+|---|---|---|
+| `ledger` | `AuditLedger` | every engine. `MemoryAuditLedger` ships |
+| `sessions` | `SessionStore` | every engine. Without one the engine uses a `MemorySessionStore` |
+| `records` | `RecordStore` | Badge and Dossier |
+| `counters` | `AttemptCounters` | Badge with a factor the caller enters (`keypad_knowledge`, `pin`, `spoken_knowledge` or a plug-in) or `callback`, and any flow that needs a money, contact or access scope |
+| `carrier` | `CarrierSignals` | Badge with `carrier_identity_match` |
+| `identity` | `IdentityProvider` | Badge with `photo_id` |
+| `codes` | `CodeStore` | Badge with `text_code` |
+| `dialer` | `CallbackDialer` | Badge with `callback` |
+| `pinVerifier` | `PinVerifier` | Badge with the `pin` factor in `verifier` mode |
+| `duressNotifier` | `DuressNotifier` | Badge with the `pin` factor and `pin.duress` |
+| `messages` | `MessageSender` | Paylink, Badge with `photo_id` or `text_code`, a `trace.receipt` step with `textLink`, and any step that changes contact details |
+| `fieldCipher` | `FieldCipher` | Dossier when a form has a sensitive field |
+| `payments` | `PaymentLinks` | Paylink. `StripeCheckoutLinks` ships in `district-assurance/stripe` |
+| `emails` | `EmailSender` | Paylink or Trace with `email` in its `channels` |
+| `amounts` | `AmountSource` | a `paylink.request` step with an `amountRef` |
+| `savedCards` | `SavedCards` | Paylink with `savedCardCharges` on |
+| `signer` | `ReceiptSigner` | Trace, unless `receipts` is `false`, and every `trace.receipt` step |
+| `access` | `AccessController`, by name | Gate. `webhookRelay` and the Seam, Kisi and Verkada adapters ship |
+| `accessSigner` | `ReceiptSigner` | Gate |
+| `stepUpSigner` | `ReceiptSigner` | Step-up |
+
+`keyPairSigner` makes a `ReceiptSigner`. Each of the three signers needs its own key and key id.
+
+No module needs these four. `notifier` (`Notifier`) is told of locks, best effort and at most 20
+an hour per workspace and kind; the ledger records the `verification.locked` events. `consents` (`ConsentStore`) lets
+`revokeConsent` work. `anchor` (`Anchor`) is for `anchorLedger`. `documents`
+(`DocumentStore`) lets a subject's export and erasure cover uploaded documents.
+
+Three more interfaces are passed to a function, not in `adapters`: `RecordDelivery` to
+`deliverRecord`, `DocumentScanner` to `acceptUpload`, and `AccessCodeStore` to `accessCodes`.
+
+`district-assurance/testing` also has contract suites for your own `AuditLedger`, `RecordStore`,
+`AttemptCounters` and `CodeStore`.
 
 ## The reference server
 

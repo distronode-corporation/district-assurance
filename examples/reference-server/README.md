@@ -242,6 +242,8 @@ Before you put it anywhere public:
   needs a Stripe test secret key (`sk_test_`), and that key never goes on a public host, where
   every visitor would be spending it. It always binds `127.0.0.1` (`HOST` and `PUBLIC_ORIGINS` do
   not apply), and the image runs `npm run ui`, which needs no key (#209).
+  Its server gives a request 20 minutes, not the usual 10 seconds, since the payment step waits for a
+  person to pay. That is the server's limit only: a browser may stop waiting sooner.
 
 ## Persistent stores (SQLite)
 
@@ -281,8 +283,8 @@ The journal mode depends on the SQLite that Node bundles. SQLite's
 [WAL-reset bug](https://sqlite.org/wal.html#walresetbug) (every version from 3.7.0 through
 3.51.2) can corrupt a WAL-mode database when two connections in separate threads or processes
 write or checkpoint at the same instant. So the file is in WAL mode only on a build with the fix
-(3.51.3 or later, except the withdrawn 3.52.0, or the 3.44.6 and 3.50.7 backports); an older one,
-such as the SQLite 3.50.0 in Node 24.2, uses a rollback journal (`journal_mode = DELETE`), and
+(3.51.3 or later, except the withdrawn 3.52.0, or the 3.44.6 and 3.50.7 backports); any
+other one uses a rollback journal (`journal_mode = DELETE`), and
 moves a file left in WAL mode back to one. Readers then wait for a writer, which is slower but safe.
 
 ## Trying it with your own Stripe test account

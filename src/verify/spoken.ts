@@ -9,10 +9,11 @@
 // format. The rules are exact: a token is a digit, a single letter, a mix of the two as written
 // (`K1A`), or a word from the call's language (digit words, letter names, the NATO spelling
 // alphabet, and in French the traditional one). "B as in bravo" and "B comme Berthe" confirm the
-// letter before them, and a confirming word that starts with another letter makes the answer
-// unusable. Any other word, any other character, or a result that is not the field's format makes
-// the answer unusable. Nothing is guessed: "oh" is the letter O, never zero, and there is no near
-// match. The normalised value is compared like a keypad field (spoken_knowledge in factors.ts).
+// letter before them, as does a two-word name of that letter ("X as in x-ray"), and a confirming
+// word that starts with another letter makes the answer unusable. Any other word, any other
+// character, or a result that is not the field's format makes the answer unusable. Nothing is
+// guessed: "oh" is the letter O, never zero, and there is no near match. The normalised value is
+// compared like a keypad field (spoken_knowledge in factors.ts).
 import { EngineError } from "../core/errors.ts";
 import { SPOKEN_FORMATS, type SpokenFormat } from "../core/policy.ts";
 import { isSupportedLocale, type Locale } from "../core/runtime.ts";
@@ -131,9 +132,11 @@ function readTokens(tokens: readonly string[], vocabulary: Vocabulary): string[]
     const connector = vocabulary.connectors.find((words) => words.every((w, k) => tokens[i + k] === w));
     if (connector !== undefined) {
       const word = tokens[i + connector.length];
-      if (letter === null || word === undefined || !/^[a-z]+$/.test(word) || word[0]!.toUpperCase() !== letter) return null;
+      // A two-word name of the same letter ("x ray", "double u") confirms it, whatever it starts with.
+      const twoWords = vocabulary.words.get(`${word} ${tokens[i + connector.length + 1]}`) === letter;
+      if (letter === null || (!twoWords && (word === undefined || !/^[a-z]+$/.test(word) || word[0]!.toUpperCase() !== letter))) return null;
       letter = null;
-      i += connector.length + 1;
+      i += connector.length + (twoWords ? 2 : 1);
       continue;
     }
     const token = tokens[i]!;

@@ -32,6 +32,13 @@ import { SCRIPTS, createDemoWorld, pass, verifyToLevel2, type DemoWorld, type Sc
 import { StripeAdapterError, type CheckoutSessionStatus, type StripeCheckoutLinks } from "../../../src/stripe/index.ts";
 import { assertTestModeSecretKey, testModeCheckout } from "./stripe-adapters.ts";
 
+/**
+ * How long the server gives a request here, instead of its usual 10 seconds: the payment step answers
+ * once the person has paid, or at the link's deadline, and a read of the run waits for that step.
+ * The link lives 15 minutes; the other 5 are for the calls to Stripe that close the page after it.
+ */
+const REQUEST_TIMEOUT_MS = 20 * 60_000;
+
 /** A session id shortened for the screen and the log: its `cs_test_` prefix and a few characters. */
 export function shortSessionId(id: string): string {
   return `${id.slice(0, 14)}...`;
@@ -272,6 +279,7 @@ export async function startE2eDemo(apiKey: string, port: number, options: Omit<E
       // No webhook in this demo: payment completion is read back from Stripe.
       stripeSecrets: { identity: [], payments: [], connect: [] },
       ui: new DemoRuns(world, 20, e2eScripts(stripe, { ...options, signal: stop.signal })),
+      timeoutMs: REQUEST_TIMEOUT_MS,
     });
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
