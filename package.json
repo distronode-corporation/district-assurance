@@ -83,8 +83,8 @@
   },
   "overrides": {
     "test-exclude": {
-      "glob": "14.0.6",
-      "minimatch": "11.0.10"
+      "glob": "15.0.14",
+      "minimatch": "11.0.26"
     }
   }
 }
