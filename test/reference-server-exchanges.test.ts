@@ -163,6 +163,73 @@ describe("an upload that outlasts its deadline", () => {
     assert.equal((await again).status, 201);
   });
 
+  it("frees the place of an upload whose client left while its link was looked up", async (ctx) => {
+    const u = await setup(ctx, { timeoutMs: 10_000, activeMax: 1 });
+    const second = await u.link();
+    const getUploadLink = u.documents.getUploadLink.bind(u.documents);
+    const asked = Promise.withResolvers<void>();
+    const lookup = Promise.withResolvers<void>();
+    u.documents.getUploadLink = async (workspaceId, tokenHash) => {
+      asked.resolve();
+      await lookup.promise;
+      return getUploadLink(workspaceId, tokenHash);
+    };
+    const socket = connect(u.port, "127.0.0.1");
+    socket.on("error", () => undefined);
+    socket.write(`POST /u/${u.token} HTTP/1.1\r\nhost: 127.0.0.1\r\ncontent-type: multipart/form-data; boundary=x\r\ncontent-length: 1024\r\n\r\n--x`);
+    await asked.promise;
+    socket.destroy();
+    await sleep(50);
+    lookup.resolve();
+    await sleep(50);
+    u.documents.getUploadLink = getUploadLink;
+    // Its place is free, and so is its link: it was never read.
+    for (const token of [second, u.token]) {
+      const scans = u.scans();
+      const status = u.send(token).then((answer) => answer.status);
+      let refused: unknown;
+      while (u.scans() === scans && refused === undefined) refused = await Promise.race([status, sleep(5)]);
+      u.finish();
+      assert.equal(await status, 201);
+    }
+  });
+
+  it("answers an upload whose link was spent while it was looked up what the first one gets, not that the link is used", async (ctx) => {
+    for (const finished of [false, true]) {
+      const u = await setup(ctx, { timeoutMs: 10_000 });
+      const getUploadLink = u.documents.getUploadLink.bind(u.documents);
+      const asked = Promise.withResolvers<void>();
+      const lookup = Promise.withResolvers<void>();
+      u.documents.getUploadLink = async (workspaceId, tokenHash) => {
+        u.documents.getUploadLink = getUploadLink;
+        asked.resolve();
+        await lookup.promise;
+        return getUploadLink(workspaceId, tokenHash);
+      };
+      const second = u.send();
+      await asked.promise;
+      const first = u.send();
+      while (u.scans() === 0) await sleep(5);
+      if (finished) {
+        u.finish();
+        assert.equal((await first).status, 201);
+      }
+      lookup.resolve();
+      const answer = await second;
+      if (finished) {
+        assert.equal(answer.status, 201);
+        assert.equal(answer.html, (await first).html, "the same document's page");
+      } else {
+        assert.deepEqual([answer.status, answer.retryAfter], [503, "10"]);
+        assert.match(answer.html, /still being checked/);
+        u.finish();
+        assert.equal((await first).status, 201);
+      }
+      assert.equal(u.scans(), 1, "one file was scanned");
+      assert.equal(u.documents.documents().length, 1);
+    }
+  });
+
   it("frees the place of an upload that is refused", async (ctx) => {
     const u = await setup(ctx, { timeoutMs: 10_000, activeMax: 1 });
     for (let i = 0; i < 3; i++) {

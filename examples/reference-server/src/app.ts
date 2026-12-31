@@ -822,20 +822,23 @@ export function createReferenceServer(options: ReferenceServerOptions): Server {
     lang: PageLocale | undefined,
   ): Promise<Page> {
     const context = { workspaceId: options.engine.workspaceId, documents: uploads.documents, clock: options.clock };
+    const key = sha256Hex(token);
     if (method === "POST") {
-      const kept = keptUpload(sha256Hex(token));
+      const kept = keptUpload(key);
       if (kept !== undefined) return keptUploadPage(kept, lang ?? kept.locale);
     }
     const link = await openUploadLink(token, context);
+    // Asked again: another upload on this link may have started, or spent it, while the link was
+    // looked up, and a spent link is null here. From here to `keepUpload` nothing waits, so of two
+    // uploads on one link only one is read.
+    if (method === "POST") {
+      const started = keptUpload(key);
+      if (started !== undefined) return keptUploadPage(started, lang ?? started.locale);
+    }
     if (link === null) return uploadPage(410, lang ?? "en", "link_not_usable", null);
     // The upload page is in English and French: a Spanish link (#122) gets the English page.
     const locale: PageLocale = lang ?? (Object.hasOwn(PAGE_TEXT, link.locale) ? (link.locale as PageLocale) : "en");
     if (method === "GET") return uploadPage(200, locale, null, link);
-    // Checked again: another upload on this link may have started while the link was looked up. From
-    // here to `keepUpload` nothing waits, so of two uploads on one link only one is read.
-    const key = sha256Hex(token);
-    const started = keptUpload(key);
-    if (started !== undefined) return keptUploadPage(started, lang ?? started.locale);
     const busy = (seconds: number): Page => ({ ...uploadPage(503, locale, "busy", link), headers: { "retry-after": String(seconds) } });
     if (activeUploads >= activeMax) return busy(Math.ceil(timeoutMs / 1000));
     const kept: KeptUpload = { expires: Date.parse(link.expiresAt), locale, result: null };
@@ -1298,9 +1301,17 @@ async function readBody(req: IncomingMessage, max: number): Promise<string> {
   return (await readBytes(req, max)).toString("utf8");
 }
 
-/** The body, refused with a 413 as soon as its declared or received size passes `max`. */
+/**
+ * The body, refused with a 413 as soon as its declared or received size passes `max`, and with a
+ * 400 once the client has gone. It may be gone before this is called: the request then has no event
+ * left to send, and waiting for one would wait for ever.
+ */
 function readBytes(req: IncomingMessage, max: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
+    if (req.destroyed) {
+      reject(new HttpError(400, "request_closed"));
+      return;
+    }
     if (Number(req.headers["content-length"] ?? 0) > max) {
       // Refused before a byte is buffered; drained so the 413 can still be written.
       req.resume();
@@ -1323,6 +1334,8 @@ function readBytes(req: IncomingMessage, max: number): Promise<Buffer> {
     req.on("data", onData);
     req.on("end", () => resolve(Buffer.concat(chunks)));
     req.on("error", reject);
+    // After an end or an error, this changes nothing.
+    req.on("close", () => reject(new HttpError(400, "request_closed")));
   });
 }
 
