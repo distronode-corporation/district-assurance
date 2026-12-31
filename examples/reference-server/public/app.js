@@ -303,6 +303,11 @@ async function step() {
     announce(message);
     return true;
   } catch (error) {
+    if (error instanceof Error && error.message === "demo_full") {
+      // Nothing ran, and trying again cannot help until the server is restarted.
+      announce("This run cannot start: the demo has started as many calls as it allows, for you or for everyone. It starts calls again once its server is restarted.");
+      return false;
+    }
     announce(`Something went wrong: ${error instanceof Error ? error.message : String(error)}. ${await recover()}`);
     return false;
   } finally {

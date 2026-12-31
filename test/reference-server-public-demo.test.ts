@@ -7,8 +7,10 @@
 // the key its start answered, with a per-visitor cap beside the shared pool (#205).
 import { strict as assert } from "node:assert";
 import { request } from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, it, type TestContext } from "node:test";
 
+import { createReferenceServer } from "../examples/reference-server/src/app.ts";
 import { DemoRuns, type RunView, type StartedRun } from "../examples/reference-server/src/demo-runs.ts";
 import { SCRIPTS, createDemoWorld, demoWebhookSecret } from "../examples/reference-server/src/script.ts";
 import { createUi, type Ui } from "../examples/reference-server/src/ui.ts";
@@ -177,10 +179,12 @@ describe("the demo UI's runs (#205)", () => {
       };
       await seed(300);
       let read = 0;
+      let asked = 0;
       const list = world.ledger.list.bind(world.ledger);
       world.ledger.list = async (from?: number, limit?: number) => {
         const page = await list(from, limit);
         read += page.length;
+        asked += 1;
         return page;
       };
       const runs = new DemoRuns(world);
@@ -189,13 +193,16 @@ describe("the demo UI's runs (#205)", () => {
       assert.equal((await runs.step(run.runId, run.runKey)).ok, true);
       await seed(5);
       const total = (await world.ledger.head()).seq;
+      let first = 0;
       for (let i = 0; i < 10; i++) {
         const seen = await runs.view(run.runId, run.runKey);
+        if (i === 0) first = asked;
         assert.ok(seen.ok);
         assert.deepEqual(seen.view.chain, { ok: true, entries: total });
         assert.deepEqual(seen.view.ledger, (await list()).filter((e) => e.callId === seen.view.callId));
       }
       assert.equal(read, total + (total - 300), "the whole ledger once, and what came after the run's start once more");
+      assert.equal(asked, first, "a view with nothing new to read asks for nothing");
     } finally {
       await world.close();
     }
@@ -216,6 +223,97 @@ describe("the demo UI's runs (#205)", () => {
         assert.ok(seen.ok);
         assert.deepEqual(seen.view.chain, { ok: false, entries: checked });
       }
+    } finally {
+      await world.close();
+    }
+  });
+
+  it("says so when the ledger is shorter than what was checked, or ends in another entry", async () => {
+    for (const how of ["shorter", "another"] as const) {
+      const world = createDemoWorld();
+      try {
+        const runs = new DemoRuns(world);
+        await world.ledger.append({ callId: "seed", actor: "system", event: "module.event", at: "2026-01-01T00:00:00.000Z", detail: {} });
+        const run = await runs.start("entry", "198.51.100.1");
+        const stepped = await runs.step(run.runId, run.runKey);
+        assert.ok(stepped.ok);
+        const checked = (await world.ledger.head()).seq;
+        assert.deepEqual(stepped.view.chain, { ok: true, entries: checked });
+        assert.ok(stepped.view.ledger.length > 1);
+        // As after a restore from an older copy: the ledger ends one entry earlier, or has another last entry.
+        const list = world.ledger.list.bind(world.ledger);
+        const kept = how === "shorter" ? (await list()).slice(0, -1) : (await list()).map((e) => (e.seq === checked ? { ...e, hash: "0".repeat(64) } : e));
+        world.ledger.list = async (from = 1, limit?: number) => kept.filter((e) => e.seq >= from).slice(0, limit);
+        world.ledger.head = async () => ({ seq: kept.at(-1)!.seq, hash: kept.at(-1)!.hash });
+        for (let i = 0; i < 2; i++) {
+          const seen = await runs.view(run.runId, run.runKey);
+          assert.ok(seen.ok);
+          assert.deepEqual(seen.view.chain, { ok: false, entries: checked }, how);
+          assert.equal(seen.view.ledger.at(-1)!.seq, kept.at(-1)!.seq, "the run shows no entry the ledger no longer holds");
+        }
+      } finally {
+        await world.close();
+      }
+    }
+  });
+
+  it("says so when the ledger hands back fewer entries than it holds", async () => {
+    const world = createDemoWorld();
+    try {
+      const runs = new DemoRuns(world);
+      const run = await runs.start("entry", "198.51.100.1");
+      for (let i = 0; i < 3; i++) await world.ledger.append({ callId: "seed", actor: "system", event: "module.event", at: "2026-01-01T00:00:00.000Z", detail: { i } });
+      const list = world.ledger.list.bind(world.ledger);
+      world.ledger.list = async (from?: number, limit?: number) => (await list(from, limit)).slice(0, -1);
+      const seen = await runs.view(run.runId, run.runKey);
+      assert.ok(seen.ok);
+      assert.deepEqual(seen.view.chain, { ok: false, entries: 0 });
+    } finally {
+      await world.close();
+    }
+  });
+
+  it("checks the chain one view after the other, so a break one of them found is not taken back", async () => {
+    const world = createDemoWorld();
+    try {
+      const runs = new DemoRuns(world);
+      const [a, b] = [await runs.start("entry", "198.51.100.1"), await runs.start("entry", "198.51.100.2")];
+      await world.ledger.append({ callId: "seed", actor: "system", event: "module.event", at: "2026-01-01T00:00:00.000Z", detail: {} });
+      // The first read is slow and answers what was written; one that starts beside it is quick and answers a changed entry.
+      const list = world.ledger.list.bind(world.ledger);
+      let reads = 0;
+      world.ledger.list = async (from?: number, limit?: number) => {
+        const page = await list(from, limit);
+        if (++reads > 1) return page.map((e) => ({ ...e, detail: { changed: true } }));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return page;
+      };
+      const both = await Promise.all([runs.view(a.runId, a.runKey), runs.view(b.runId, b.runKey)]);
+      const last = await runs.view(a.runId, a.runKey);
+      const chains = [...both, last].map((answer) => (answer.ok ? answer.view.chain : null));
+      const intact = { ok: true, entries: 1 };
+      assert.deepEqual(chains, [intact, intact, intact]);
+      assert.equal(reads, 1, "the entry was read once for all of them");
+    } finally {
+      await world.close();
+    }
+  });
+
+  it("shows the run and the chain at one point of the ledger, also while others write to it", async () => {
+    const world = createDemoWorld();
+    try {
+      const runs = new DemoRuns(world);
+      const run = await runs.start("entry", "198.51.100.1");
+      const list = world.ledger.list.bind(world.ledger);
+      world.ledger.list = async (from?: number, limit?: number) => {
+        await world.ledger.append({ callId: "seed", actor: "system", event: "module.event", at: "2026-01-01T00:00:00.000Z", detail: {} });
+        return list(from, limit);
+      };
+      const stepped = await runs.step(run.runId, run.runKey);
+      assert.ok(stepped.ok);
+      const own = (await list()).filter((e) => e.callId === stepped.view.callId);
+      assert.deepEqual(stepped.view.ledger, own);
+      assert.deepEqual(stepped.view.chain, { ok: true, entries: own.at(-1)!.seq });
     } finally {
       await world.close();
     }
@@ -267,4 +365,79 @@ describe("the demo UI's runs (#205)", () => {
     for (const run of more) assert.equal((await read("198.51.100.2", run.runId, run.runKey)).status, 200);
     assert.equal((await read("198.51.100.1", alice.runId, alice.runKey)).status, 200, "Alice's run is not Bob's to replace");
   });
+
+  it("the page says that the demo starts no more calls, and does not offer to try again", async (ctx) => {
+    const world = createDemoWorld();
+    const server = createReferenceServer({ engine: world.engine, clock: world.t.clock, stripeSecrets: world.stripeSecrets, receiptLinks: world.receiptLinks, ui: new DemoRuns(world, 20, SCRIPTS, 3, 1) });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    world.base = base;
+    const page = fakePage();
+    const real = { fetch: globalThis.fetch, document: Reflect.get(globalThis, "document"), window: Reflect.get(globalThis, "window") };
+    ctx.after(async () => {
+      Object.assign(globalThis, real);
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await world.close();
+    });
+    const fetched: string[] = [];
+    Object.assign(globalThis, {
+      document: page.document,
+      window: { setTimeout },
+      fetch: (path: string, init?: RequestInit) => {
+        fetched.push(path);
+        return real.fetch(`${base}${path}`, init);
+      },
+    });
+    await import(new URL("../examples/reference-server/public/app.js", import.meta.url).href);
+    const announced = page.element("announce");
+    const says = async (text: RegExp) => {
+      for (let i = 0; i < 400 && !text.test(announced.textContent); i++) await new Promise((resolve) => setTimeout(resolve, 5));
+      assert.match(announced.textContent, text);
+    };
+
+    page.fire("pick", "submit");
+    await says(/^Run started: entry/);
+    page.fire("next", "click");
+    await says(/^Step 1 of/);
+    page.fire("pick", "submit");
+    await says(/^Run started: entry/);
+    fetched.length = 0;
+    page.fire("next", "click");
+    await says(/^This run cannot start: the demo has started as many calls as it allows/);
+    assert.doesNotMatch(announced.textContent, /demo_full|Something went wrong/);
+    assert.equal(fetched.length, 1, "nothing ran, so there is nothing to read back");
+  });
 });
+
+/** An element for public/app.js: it keeps its text, its children and its listeners. */
+class FakeElement {
+  textContent = "";
+  children: unknown[] = [];
+  readonly listeners = new Map<string, (event: unknown) => unknown>();
+  append(...nodes: unknown[]): void {
+    this.children.push(...nodes);
+  }
+  replaceChildren(...nodes: unknown[]): void {
+    this.children = nodes;
+  }
+  addEventListener(type: string, listener: (event: unknown) => unknown): void {
+    this.listeners.set(type, listener);
+  }
+  setAttribute(): void {}
+  focus(): void {}
+}
+
+/** As much of a page as public/app.js touches, with "entry" picked in its form. */
+function fakePage() {
+  const elements = new Map<string, FakeElement>();
+  const element = (id: string) => {
+    const known = elements.get(id) ?? new FakeElement();
+    elements.set(id, known);
+    return known;
+  };
+  return {
+    element,
+    fire: (id: string, type: string) => element(id).listeners.get(type)!({ preventDefault: () => undefined }),
+    document: { getElementById: element, createElement: () => new FakeElement(), querySelector: () => ({ value: "entry" }), activeElement: null, body: null },
+  };
+}
