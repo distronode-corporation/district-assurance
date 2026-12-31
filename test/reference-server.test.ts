@@ -894,6 +894,18 @@ describe("reference server: the receipt page", () => {
     assert.ok(fr.includes(`<dd>entrée 17, empreinte ${"d".repeat(64)}</dd>`));
   });
 
+  it("shows the recorded number of a payment whose currency the engine does not know, and the rest of the receipt", async () => {
+    // An engine before the currency table (#240) took any three letters, and its receipts are kept.
+    const old = { ...body, payments: [{ ...body.payments[0]!, amountMinor: 5001, currency: "zzz" }, body.payments[1]!] };
+    const receipt = await signReceipt(signer, old);
+    const en = await page(receipt, [signer.publicJwk()], "en");
+    assert.ok(en.includes(`<dd>5001 minor units (ZZZ), paid; ${formatAmount("en", 500, "jpy")}, refunded</dd>`));
+    assert.ok(en.includes("Signature valid"));
+    assert.ok(en.includes(`<dd>entry 17, hash ${"d".repeat(64)}</dd>`));
+    const fr = await page(receipt, [signer.publicJwk()], "fr");
+    assert.ok(fr.includes(`<dd>5001 unités mineures (ZZZ), payé; ${formatAmount("fr", 500, "jpy")}, refunded</dd>`));
+  });
+
   it("says when the signature does not hold, in both languages", async () => {
     const receipt = await signReceipt(signer, body);
     const changed = structuredClone(receipt);

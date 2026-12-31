@@ -8,8 +8,10 @@
 // only then is the link texted. The read-back's digest binds the confirmation to what was heard.
 import type { AmountLookup, AmountSource } from "../core/adapters.ts";
 import { canonicalJson } from "../core/canonical.ts";
+import { EngineError } from "../core/errors.ts";
 import { sha256Hex } from "../core/hash.ts";
 import type { Locale } from "../core/runtime.ts";
+import { UNKNOWN_CURRENCY, currencyRule } from "./currency.ts";
 import type { AmountSourceKind } from "./payment.ts";
 
 /** A reference an `AmountSource` resolves: 1 to 64 of letters, digits, `.`, `:`, `-`, `_`. */
@@ -29,6 +31,12 @@ export interface AmountQuote {
   digest: string;
   readAt: string;
   confirmedAt: string | null;
+  /**
+   * How the amount was said: 1 is with the decimals of the currency table (`currencyRule`). Absent on
+   * an amount read back before the table, which may have been said 100 times too high: it is never
+   * confirmed or paid, only read back again.
+   */
+  currencyFormat?: 1;
 }
 
 export interface AmountReadBack {
@@ -47,10 +55,14 @@ export interface AmountReadBack {
  */
 export const AMOUNT_REGION: Record<Locale, string> = { en: "en-CA", fr: "fr-CA", es: "es-US" };
 
-/** Formats an amount in minor units with the currency's own number of decimals. */
+/**
+ * Formats an amount in minor units with the decimals it is charged in (`currencyRule`), all of them
+ * shown. Throws `invalid_input` for a currency the engine does not take.
+ */
 export function formatAmount(locale: Locale, amountMinor: number, currency: string): string {
-  const format = new Intl.NumberFormat(AMOUNT_REGION[locale], { style: "currency", currency: currency.toUpperCase() });
-  const digits = format.resolvedOptions().maximumFractionDigits as number;
+  const digits = currencyRule(currency.toLowerCase())?.decimals;
+  if (digits === undefined) throw new EngineError("invalid_input", UNKNOWN_CURRENCY);
+  const format = new Intl.NumberFormat(AMOUNT_REGION[locale], { style: "currency", currency: currency.toUpperCase(), minimumFractionDigits: digits, maximumFractionDigits: digits });
   return format.format(amountMinor / 10 ** digits);
 }
 

@@ -7,6 +7,7 @@
 // comes from code (a record, the business's endpoint, a price list), never from the model.
 import type { InstantPaymentMethod, PaymentMode } from "../core/adapters.ts";
 import { problem, type StructuredProblem } from "../core/module.ts";
+import { UNKNOWN_CURRENCY, currencyRule } from "./currency.ts";
 
 /** Where an amount comes from. The `AmountSource` adapter (PAY-2) resolves a reference from one of them. */
 export type AmountSourceKind = "intake_record" | "business_endpoint" | "price_list";
@@ -153,6 +154,11 @@ export function validateAmount(amountMinor: number, currency: string, maxMinor =
   if (!Number.isSafeInteger(amountMinor) || amountMinor <= 0) errors.push(problem("pay.amount_positive", "amountMinor must be a positive integer", { amountMinor }));
   else if (amountMinor > Math.min(maxMinor, MAX_LINK_AMOUNT_MINOR)) errors.push(problem("pay.amount_limit", "amountMinor is above the limit", { amountMinor, max: Math.min(maxMinor, MAX_LINK_AMOUNT_MINOR) }));
   if (!/^[a-z]{3}$/.test(currency)) errors.push(problem("pay.currency", "currency must be a lower-case ISO 4217 code", { currency }));
+  else {
+    const rule = currencyRule(currency);
+    if (rule === undefined) errors.push(problem("pay.currency_unknown", UNKNOWN_CURRENCY, { currency }));
+    else if (errors.length === 0 && amountMinor % rule.step !== 0) errors.push(problem("pay.amount_step", `amountMinor must be a multiple of ${rule.step} in ${currency}`, { amountMinor, step: rule.step, currency }));
+  }
   return errors;
 }
 

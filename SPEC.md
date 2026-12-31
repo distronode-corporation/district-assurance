@@ -2079,13 +2079,36 @@ is refused when a step needs a form or a wording the call did not keep.
 `requestPayment` needs `payment.request` at its minimum for the amount asked (step-up rules, section
 4; the amount read back, or the request being resumed), a confirmed amount read-back (below), a
 positive integer amount in minor units up to Paylink's `maxAmountMinor` (at most 1,000,000), a
-lower-case ISO 4217 currency, a 1 to 200 character description and an `amountSource`
+lower-case ISO 4217 currency in the table below, a 1 to 200 character description and an `amountSource`
 (`intake_record`, `business_endpoint` or `price_list`). In a flow they come from the
 `paylink.request` step and the host passes none; outside a flow the host's code passes them. One
 link at a time per call. If creating or texting the link fails, the request stays open (a provider
 can create a link and still fail to answer), and calling `requestPayment` again resumes it with the
 same payment id and idempotency keys; a different amount is refused. `requestPayment` returns the
 status it saw last and `expiresAt`.
+
+**Minor units and currencies.** `amountMinor` is in the unit Stripe charges the currency in, and
+every read-back, text, email and receipt page shows it with that unit's decimals, not with those
+`Intl` gives the currency: 500000 `isk` is 5,000.00 ISK, and 500 `jpy` is 500 JPY. One table,
+`src/pay/currency.ts`, lists each currency the engine takes, its decimals and its smallest step:
+
+- no decimals: `bif`, `clp`, `djf`, `gnf`, `jpy`, `kmf`, `krw`, `mga`, `pyg`, `rwf`, `vnd`, `vuv`,
+  `xaf`, `xof`, `xpf`;
+- three decimals, the last always 0 (a multiple of 10): `bhd`, `jod`, `kwd`, `omr`, `tnd`;
+- two decimals, always 00 (a multiple of 100): `huf`, `isk`, `twd`, `ugx`;
+- two decimals: every other currency in the table.
+
+A currency that is not in the table, and an amount that is not a multiple of its currency's step,
+are refused when they are validated (`pay.currency_unknown` and `pay.amount_step` in a config,
+`invalid_input` on a call), before anything is said, texted or charged. That holds for a request
+saved before the table and never sent, too: resuming it is refused before the provider is asked, and
+it can still be cancelled. An amount read back before the table may have been said 100 times too
+high, so it is refused (`precondition_failed`), confirmed or not, until it is read back again. A
+partial refund keeps to the same step, unless it is all that is left; a payment in a currency no
+longer in the table can still be refunded. `formatAmount` throws `invalid_input` for a currency that
+is not in the table; the reference server's receipt page then shows the recorded number with "minor
+units". Refund and dispute updates are recorded in the currency the provider names, in the table or
+not.
 
 **Channels: text or email (0.3.0).** A link goes by text to the number on file, as before, or by
 email to the address the call kept for the subject, the same one a receipt email goes
@@ -2556,7 +2579,7 @@ Identity link: "Your one-time identity check link: URL" /
 "Votre lien de vérification d'identité, à usage unique : URL" / "Su enlace de verificación de
 identidad, de un solo uso: URL". Payment link: "Your secure payment link for AMOUNT: URL" /
 "Votre lien de paiement sécurisé pour AMOUNT : URL" / "Su enlace de pago seguro por AMOUNT: URL",
-with the amount formatted in the currency's own decimals, as in `en-CA`, `fr-CA` and `es-US`
+with the amount formatted in the decimals it is charged in (section 14), as in `en-CA`, `fr-CA` and `es-US`
 (`$1,500.50` in Spanish for US dollars). Texted code: "Your one-time verification code: CODE. It
 expires in 10 minutes. Do not share it." / "Votre code de vérification à usage unique : CODE. Il
 expire dans 10 minutes. Ne le communiquez à personne." / "Su código de verificación de un solo

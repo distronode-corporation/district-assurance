@@ -232,6 +232,20 @@ go through quietly now refuse with a clear error; each is listed below with what
   join the digits of a number across one hesitation sound ("4111 um 1111", "euh", "eh"), so a
   card number read that way is removed whole. Digits are still not joined across words such as
   "and", so amounts and references read side by side stay apart.
+- **The amount a caller hears is the amount Stripe charges, in every currency.** The read-back, the
+  payment text and email, and the receipt page showed some currencies, such as ISK, HUF, UGX, COP
+  and IDR, 100 times too high. They now use the decimals Stripe charges in. A currency the engine
+  does not know the decimals of is refused, and so is an amount the currency does not allow: ISK,
+  HUF, TWD and UGX amounts must end in 00, and BHD, JOD, KWD, OMR and TND amounts in 0. A config
+  with such a step passed before and is now reported when it is checked; SPEC.md, section 14, has
+  the list (#240).
+- **Calls and receipts saved before that change are safe to keep.** An amount read back before the
+  update is refused until it is read back again, also when the caller had confirmed it, since they
+  may have heard another amount: a host with calls in progress during the update gets
+  `precondition_failed` and calls `readBackPayment` again. A payment request that was never sent is
+  checked before it is resumed, and can still be cancelled. The receipt page shows the recorded
+  number with "minor units" for a currency the engine does not know. The public type `AmountQuote`
+  has a new optional field for this, `currencyFormat` (#240).
 - **A flow with a missing step is refused when the config is checked.** `validateConfig` and
   `configProblems` now report a `steps` list with a hole, which a host's own JavaScript can make
   (JSON cannot). Such a config used to pass, and every start of that flow then threw a

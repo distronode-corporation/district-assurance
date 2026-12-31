@@ -576,6 +576,7 @@ export async function readBackPayment(rt: EngineRuntime, callId: string, given?:
       digest: readBack.digest,
       readAt: rt.now(),
       confirmedAt: null,
+      currencyFormat: 1,
     };
     draft.emit("payment.amount_read_back", "code", { amountMinor: readBack.amountMinor, currency: readBack.currency, amountSource: spec.amountSource, digest: readBack.digest });
     return readBack;
@@ -602,6 +603,7 @@ export async function confirmPaymentAmount(rt: EngineRuntime, callId: string, in
     // A call saved before PAY-2 has no quote field: the same as no read-back.
     const quote = draft.slice<PaylinkSlice>(PAYLINK).quote ?? null;
     if (quote === null) throw new EngineError("precondition_failed", "no amount was read back on this call");
+    assertSaidFromTable(quote);
     if (!hexDigestsEqual(digest, quote.digest)) throw new EngineError("precondition_failed", "this is not the amount last read back; read it back again");
     if (quote.confirmedAt !== null) return;
     quote.confirmedAt = rt.now();
@@ -878,12 +880,18 @@ function destinationFor(rt: EngineRuntime, record: CallRecord, subject: SubjectR
   return { phone: subject.phoneOnFile, email: null, businessName, locale: record.locale };
 }
 
+/** Refuses an amount read back by an engine before the currency table: a yes to it may be to another amount. */
+function assertSaidFromTable(quote: AmountQuote): void {
+  if (quote.currencyFormat !== 1) throw new EngineError("precondition_failed", "the amount was read back before an update that changed how amounts are said; read it back again");
+}
+
 /**
  * The read-back a new link is for. Every link needs one, confirmed by the caller and made for this
  * request and this subject, fixed amount or not: the caller hears every amount before it is sent.
  */
 function confirmedQuote(quote: AmountQuote | null, spec: PaymentInput | undefined, subject: SubjectRecord): AmountQuote {
   if (quote === null) throw new EngineError("precondition_failed", "the amount is read back and confirmed before the link is sent");
+  assertSaidFromTable(quote);
   if (quote.subjectKey !== subject.subjectKey) throw new EngineError("precondition_failed", "the amount was read back for another subject; read it back again");
   if (spec !== undefined && specKey(spec) !== quote.spec) throw new EngineError("precondition_failed", "this request is not the amount read back; read it back again");
   if (quote.confirmedAt === null) throw new EngineError("precondition_failed", "the caller has not confirmed the amount read back");
@@ -921,6 +929,10 @@ export async function requestPayment(
     if (refused !== null) return { refused };
     const { step, subject } = requestContext(rt, draft.record, input, false);
     if (resuming) {
+      // Checked like a new amount, before the provider is asked: a request saved before the currency
+      // table can hold a currency or a fraction that is refused now. It can still be cancelled.
+      const errors = validateAmount(last.amountMinor, last.currency);
+      if (errors.length > 0) throw new EngineError("invalid_input", `${errors.map(problemMessage).join("; ")}; cancel this payment request`);
       // A request whose channel the caller consented to resumes only while that consent stands: a
       // "no" since (the send failed, then the caller changed their mind) sends nothing. The request
       // stays open with its link reserved, for the host to cancel (`cancelPaymentLink`) or the end of the call to close.
