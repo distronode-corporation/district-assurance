@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "revision": "sample-1",
+  "policy": {
+    "version": "sample-1",
+    "levels": [
+      { "level": 1, "anyOf": [["keypad_knowledge"]] },
+      { "level": 2, "anyOf": [["keypad_knowledge", "text_code"]] }
+    ],
+    "scopes": { "intake.file": 1, "payment.request": 2 },
+    "keypadFields": ["dob"],
+    "maxKeypadAttemptsPerCall": 2,
+    "simSwapWindowHours": 72,
+    "trustTextCodeWithoutCarrierCheck": false,
+    "textCodeCountryCodes": ["1"]
+  },
+  "modules": {
+    "badge": { "settings": { "factors": ["keypad_knowledge", "carrier_identity_match", "text_code"] } },
+    "dossier": {
+      "settings": {
+        "forms": [
+          {
+            "formId": "repair",
+            "version": "1",
+            "fields": [
+              { "key": "issue", "label": { "en": "What is the problem?", "fr": "Quel est le problème?" }, "type": "text", "required": true },
+              { "key": "urgent", "label": { "en": "Is it urgent?", "fr": "Est-ce urgent?" }, "type": "yes_no", "required": false }
+            ]
+          }
+        ]
+      }
+    },
+    "paylink": { "settings": { "maxAmountMinor": 50000 } },
+    "trace": {
+      "settings": {
+        "receipts": true,
+        "wordings": [
+          { "purpose": "texts", "version": "1", "text": { "en": "May we text you about this repair?", "fr": "Pouvons-nous vous texter au sujet de cette réparation?" } }
+        ]
+      }
+    }
+  },
+  "flows": {
+    "deposit": {
+      "summary": "Verify the caller, file a repair, take a deposit by link, ask for consent, sign a receipt.",
+      "steps": [
+        { "type": "badge.verify", "level": 2, "factors": ["keypad_knowledge", "carrier_identity_match", "text_code"], "scopes": ["intake.file", "payment.request"] },
+        { "type": "dossier.collect", "form": "repair" },
+        { "type": "paylink.request", "amountMinor": 15000, "currency": "cad", "description": "Repair deposit", "amountSource": "price_list" },
+        { "type": "trace.consent", "purpose": "texts" },
+        { "type": "trace.receipt" }
+      ]
+    }
+  }
+}

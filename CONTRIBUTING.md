@@ -37,6 +37,7 @@ src/cli/                   `district-assurance simulate`.
 schema/                    The JSON schema for FlowConfig.
 examples/reference-server/ The small reference server, the demo and the browser demo.
 examples/modules/          Callback, an example outside module.
+examples/flows/            A sample FlowConfig, for the simulator.
 test/                      `node:test` suites, one file per area, with the property and fuzz suites.
 bench/                     The benchmarks (BENCHMARKS.md).
 scripts/                   The build's clean step, the audit pack, the release notes and the
@@ -83,6 +84,13 @@ npm run bench -- --budget-ms 25 --out bench.json
 
 On Linux, CI also checks every tracked file against `.editorconfig` with editorconfig-checker,
 and fails on an em dash anywhere (`git grep -nI $'\xe2\x80\x94' -- . ':!package-lock.json'`).
+
+The `reuse` workflow fails when a file does not state its copyright and licence. A new file starts
+with an SPDX header in a comment, like the files around it; one that cannot hold a comment (JSON,
+an image) needs an entry in `REUSE.toml`, which already covers every `.json`, `.md` and `.png`. Check
+with `pipx run reuse lint`, and add a missing header with
+`reuse annotate --license Apache-2.0 --copyright "Distronode Corporation" --exclude-year <file>`
+(`pipx run reuse annotate ...` without an install).
 
 ## Style
 

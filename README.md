@@ -57,7 +57,7 @@ npm run test:coverage # 100% lines, statements, functions and branches in every 
 npm run demo          # four scripted calls, end to end, on fake adapters and loopback servers
 npm run ui            # the same calls in a browser, step by step, on http://127.0.0.1:8787/
 npm run demo:e2e      # the browser demo with a real Stripe Checkout in test mode (below)
-npm run simulate -- config.json --flow deposit --script pass   # one flow of your own config
+npm run simulate -- examples/flows/deposit.json --flow deposit --script pass   # one flow of a config: the sample, or your own
 ```
 
 `npm run simulate` (the `district-assurance simulate` command in the published package) runs
@@ -70,7 +70,8 @@ config with any problem, or one that turns on an outside module, is refused with
 config, flow or script; 2 bad usage; 3 a valid config whose flow reached a step the simulator has
 no scripted caller for (a step an outside module adds, or a `badge.verify` step with a factor
 plug-in): every built-in step type and factor has one. Exit 3 is not
-a refusal: the run stops at that step, ends the call and prints what it did up to there.
+a refusal: the run stops at that step, ends the call and prints what it did up to there. `--help`
+(or `-h`) prints the usage, the scripts and the exit codes.
 
 The simulated caller gives each intake field a sample value. Where no sample fits a required field,
 as with most `pattern`s, the run names the field, the form is not filed, and the flow ends abandoned

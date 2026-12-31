@@ -571,6 +571,23 @@ export function gateControllers(config: unknown): string[] {
 
 export const USAGE = "usage: district-assurance simulate <config.json> --flow <name> --script <" + Object.keys(BUILT_IN_SCRIPTS).join(" | ") + " | file.json>";
 
+/** What `--help` prints: the usage, the built-in scripts and the exit codes. */
+const HELP: readonly string[] = [
+  USAGE,
+  "",
+  "Runs one flow of a FlowConfig file with a scripted caller, on in-memory adapters.",
+  "",
+  "scripts:",
+  ...Object.entries(BUILT_IN_SCRIPTS).map(([name, script]) => `  ${name.padEnd(24)}${script.summary}`),
+  `  ${"file.json".padEnd(24)}a script of your own`,
+  "",
+  "exit codes:",
+  "  0  the flow ran, whatever its outcome",
+  "  1  a refused config, flow or script",
+  "  2  bad usage",
+  "  3  the flow reached a step the simulator has no caller for",
+];
+
 /** What `main` writes to. */
 export interface Output {
   out(line: string): void;
@@ -618,7 +635,7 @@ export function terminalSafe(line: string): string {
 }
 
 /**
- * The command line. Exit codes: 0 the flow ran (whatever its outcome), 1 a refused config, flow or
+ * The command line. Exit codes: 0 the flow ran (whatever its outcome) or help was asked for, 1 a refused config, flow or
  * script, 2 bad usage, 3 the run stopped at a step the simulator has no caller for.
  */
 export async function main(args: readonly string[], given: Output): Promise<number> {
@@ -626,13 +643,17 @@ export async function main(args: readonly string[], given: Output): Promise<numb
   const output: Output = { out: (line) => given.out(terminalSafe(line)), err: (line) => given.err(terminalSafe(line)) };
   let parsed;
   try {
-    parsed = parseArgs({ args: [...args], allowPositionals: true, strict: true, options: { flow: { type: "string" }, script: { type: "string" } } });
+    parsed = parseArgs({ args: [...args], allowPositionals: true, strict: true, options: { flow: { type: "string" }, script: { type: "string" }, help: { type: "boolean", short: "h" } } });
   } catch (e) {
     output.err((e as Error).message);
     output.err(USAGE);
     return 2;
   }
   const { positionals, values } = parsed;
+  if (values.help === true) {
+    for (const line of HELP) output.out(line);
+    return 0;
+  }
   if (positionals.length !== 2 || positionals[0] !== "simulate" || values.flow === undefined || values.script === undefined) {
     output.err(USAGE);
     return 2;
