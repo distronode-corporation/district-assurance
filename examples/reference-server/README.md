@@ -79,10 +79,11 @@ How the page is kept small and safe:
 
 ## Document uploads
 
-With `uploads`, the server asks your `scanner` about each file it takes. Give the scanner a time
-limit of its own, and let it throw when the limit passes (the page then says that the check
-failed): the request's deadline answers the visitor but does not stop a scan, and an upload keeps
-its place among the `uploads.activeMax` until the scanner has answered.
+With `uploads`, the server asks your `scanner` about each file it takes. A scan that has not
+answered after 60 seconds counts as failed: the page says that the file could not be checked, the
+link is spent, the upload's place among the `uploads.activeMax` is free again, and a later answer
+changes nothing. The server cannot stop the scan itself, so the file stays in memory until your
+scanner lets go of it.
 
 ## security.txt
 

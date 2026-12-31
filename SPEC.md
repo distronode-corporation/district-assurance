@@ -3290,9 +3290,10 @@ read, and its link stays unspent. A retry with the same link gets that same answ
 usable", and a retry while the first upload still runs, from its first byte on, gets 503 with
 `Retry-After` (the timeout in whole seconds) and is neither read nor scanned. At most
 `uploads.activeMax` uploads (default 8) run at once, since each holds its file in memory until the
-scanner has answered; one more gets 503 with the same `Retry-After`, and its link stays unspent.
-Creating the link, texting it to the number on file and writing ledger entries for it are not wired
-into the engine yet.
+scanner has answered; one more gets 503 with the same `Retry-After`, and its link stays unspent. A
+scan without an answer after 60 seconds counts as one that threw (`scan_failed`): the upload's place
+is free from then on, and what the scanner answers later changes nothing. Creating the link, texting
+it to the number on file and writing ledger entries for it are not wired into the engine yet.
 
 ## 24. Card numbers in transcripts
 

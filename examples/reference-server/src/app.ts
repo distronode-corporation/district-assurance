@@ -140,9 +140,9 @@ export interface ReferenceServerOptions {
     keptMax?: number;
     /**
      * How many uploads are taken at once. Default 8. Each holds its whole file in memory from the
-     * first byte until the scanner has answered, so this times the links' `maxBytes` is what
-     * uploads can take. One more is refused (503, `retry-after`) before a byte of it is kept, and
-     * its link stays unspent.
+     * first byte until the scanner has answered, or has had a minute, so this times the links'
+     * `maxBytes` is what uploads can take, beside files a scanner still holds after its minute. One
+     * more is refused (503, `retry-after`) before a byte of it is kept, and its link stays unspent.
      */
     activeMax?: number;
   };
@@ -856,7 +856,7 @@ export function createReferenceServer(options: ReferenceServerOptions): Server {
       }
       const file = filePart(body, req.headers["content-type"] ?? "");
       if (file === null) return uploadPage(400, locale, "empty", link);
-      const result = await acceptUpload({ token, contentType: file.contentType, bytes: file.bytes }, { ...context, ids: uploads.ids ?? randomIds, scanner: uploads.scanner });
+      const result = await acceptUpload({ token, contentType: file.contentType, bytes: file.bytes }, { ...context, ids: uploads.ids ?? randomIds, scanner: withLimit(uploads.scanner) });
       // Kept only when this upload spent the link: it was stored, or the scanner refused or failed it.
       // Kept even when the deadline has answered already, so the client's retry learns the outcome.
       if (result.ok || result.reason === "scan_refused" || result.reason === "scan_failed") kept.result = result;
@@ -1351,6 +1351,32 @@ const KEPT_UPLOADS_MAX = 10_000;
 
 /** Uploads taken at once by default: with the default 10 MiB per link, about 80 MiB of files. */
 const ACTIVE_UPLOADS_MAX = 8;
+
+/** How long a scan may take before its upload ends without it. */
+const SCAN_TIMEOUT_MS = 60_000;
+
+/**
+ * The host's scanner with a time limit. A scan without an answer after `SCAN_TIMEOUT_MS` counts as
+ * one that threw: the upload ends there (`scan_failed`), stores nothing and gives its place back.
+ * What the scanner answers later goes nowhere.
+ */
+function withLimit(scanner: DocumentScanner): DocumentScanner {
+  return {
+    async scan(input) {
+      let timer: NodeJS.Timeout | undefined;
+      const limit = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("scan_timeout")), SCAN_TIMEOUT_MS);
+        // A scan that hangs does not keep a server that is closing alive.
+        timer.unref();
+      });
+      try {
+        return await Promise.race([scanner.scan(input), limit]);
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+  };
+}
 
 /** The page for an upload's result: a spent link shows no form. */
 function uploadResultPage(result: UploadResult, locale: PageLocale, link: { allowedTypes: DocumentType[]; maxBytes: number } | null): Page {

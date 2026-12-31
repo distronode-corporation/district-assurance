@@ -183,8 +183,9 @@ go through quietly now refuse with a clear error; each is listed below with what
   link were both read into memory, and only then was the second one turned away. The second now
   gets its answer (503, try again) before its file is read. At most 8 uploads run at once
   (`uploads.activeMax`); one more gets a 503 and can use its link later. An upload whose client is
-  gone before its file is read ends there and leaves its link unspent; it used to wait for ever. The
-  README says that your scanner needs a time limit of its own.
+  gone before its file is read ends there and leaves its link unspent; it used to wait for ever. A
+  scan that has not answered after 60 seconds counts as failed (503, ask for a new link), and its
+  upload no longer takes up a place.
 - **The demo UI checks each ledger entry once.** Every view of a run copied and checked the ledger
   of all runs again. A view now asks for the entries written since the last one, and says that the
   chain is broken when the ledger has become shorter or ends in another entry. One visitor can

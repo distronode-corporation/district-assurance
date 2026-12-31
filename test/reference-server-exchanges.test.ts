@@ -51,11 +51,11 @@ describe("an upload that outlasts its deadline", () => {
     await t.records.putIntakeRecord({ recordId: "rec_1", workspaceId: t.engine.workspaceId, callId: "call_1", subjectKey: null, formId: "f", formVersion: "1", values: {}, digest: "0".repeat(64), confirmedBy: "voice", confirmedAt: "2026-01-01T00:00:00.000Z" });
     await t.records.confirmIntakeRecord(t.engine.workspaceId, "rec_1");
     let scans = 0;
-    let finish: () => void = () => undefined;
+    let finish: (error?: Error) => void = () => undefined;
     const scanner = {
       scan: () => {
         scans += 1;
-        return new Promise<{ clean: boolean }>((resolve) => (finish = () => resolve({ clean: true })));
+        return new Promise<{ clean: boolean }>((resolve, reject) => (finish = (error) => (error === undefined ? resolve({ clean: true }) : reject(error))));
       },
     };
     const logs: RequestLog[] = [];
@@ -69,7 +69,7 @@ describe("an upload that outlasts its deadline", () => {
       const res = await fetch(`${s.base}/u/${to}`, { method: "POST", body });
       return { status: res.status, retryAfter: res.headers.get("retry-after"), html: await res.text() };
     };
-    return { t, documents, token, port: s.port, link, send, finish: () => finish(), scans: () => scans, logs };
+    return { t, documents, token, port: s.port, link, send, finish: () => finish(), lastScan: () => finish, scans: () => scans, logs };
   }
 
   it("answers a retry with the same link the outcome it kept: 201 and the same document", async (ctx) => {
@@ -236,6 +236,62 @@ describe("an upload that outlasts its deadline", () => {
       const res = await fetch(`http://127.0.0.1:${u.port}/u/${u.token}`, { method: "POST", headers: { "content-type": "multipart/form-data; boundary=x" }, body: "--x--" });
       assert.equal(res.status, 400);
       await res.text();
+    }
+  });
+
+  /** Waits for `done` without a timer, for a test whose timers are mocked; ends with the test. */
+  const until = async (ctx: TestContext, done: () => boolean) => {
+    while (!done()) {
+      ctx.signal.throwIfAborted();
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+
+  it("ends an upload whose scan has not answered after a minute, and frees its place", { timeout: 20_000 }, async (ctx) => {
+    const u = await setup(ctx, { timeoutMs: 120_000, activeMax: 1 });
+    const second = await u.link();
+    ctx.mock.timers.enable({ apis: ["setTimeout"] });
+    const first = u.send();
+    await until(ctx, () => u.scans() === 1);
+    ctx.mock.timers.tick(59_999);
+    assert.match((await u.send(second)).html, /cannot take your document right now/, "the scan still has its place");
+    ctx.mock.timers.tick(1);
+    const failed = await first;
+    assert.equal(failed.status, 503);
+    assert.match(failed.html, /could not be checked right now/);
+    assert.deepEqual(await u.send(), failed, "the link is spent, and a retry gets the same answer");
+    assert.equal(u.scans(), 1);
+    const next = u.send(second);
+    await until(ctx, () => u.scans() === 2);
+    u.finish();
+    assert.equal((await next).status, 201);
+  });
+
+  it("changes nothing when a scan answers after its minute, or fails then", { timeout: 20_000 }, async (ctx) => {
+    ctx.mock.timers.enable({ apis: ["setTimeout"] });
+    for (const late of [undefined, new Error("late")]) {
+      const u = await setup(ctx, { timeoutMs: 120_000, activeMax: 1 });
+      const [second, third] = [await u.link(), await u.link()];
+      const first = u.send();
+      await until(ctx, () => u.scans() === 1);
+      const answerLate = u.lastScan();
+      ctx.mock.timers.tick(60_000);
+      const failed = await first;
+      assert.equal(failed.status, 503);
+      // The only place is another upload's by now.
+      const running = u.send(second);
+      await until(ctx, () => u.scans() === 2);
+      answerLate(late);
+      let refused: Awaited<ReturnType<typeof u.send>> | undefined;
+      void u.send(third).then((answer) => (refused = answer));
+      await until(ctx, () => refused !== undefined || u.scans() > 2);
+      assert.equal(u.scans(), 2, "the other upload keeps its place");
+      assert.match(refused!.html, /cannot take your document right now/);
+      assert.equal(u.documents.documents().length, 0, "the late file is not taken");
+      assert.deepEqual(await u.send(), failed, "and its link still gets the answer it got");
+      u.finish();
+      assert.equal((await running).status, 201);
+      assert.equal(u.documents.documents().length, 1);
     }
   });
 
