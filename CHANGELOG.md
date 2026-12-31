@@ -91,8 +91,6 @@ go through quietly now refuse with a clear error; each is listed below with what
 
 ### Changed
 
-- **Development tools: minimatch 11.0.26 and glob 15.0.14.** They come with c8, which measures the
-  test coverage. The package installs neither, so nothing changes for anyone who uses it.
 - **Checks on `main` run on Linux and Windows.** Pull requests, the merge queue and releases still
   run on macOS too.
 - **The README shows the OpenSSF Baseline badge.** It sits right after the OpenSSF Best
@@ -140,6 +138,11 @@ go through quietly now refuse with a clear error; each is listed below with what
   GHSA-hqmv-qgp3-jx75, GHSA-qxr8-q827-836c and GHSA-c6wh-w8c3-cv3g. minimatch goes to 11.0.10
   rather than 11.0.8 to avoid GHSA-3924-r96c-gp9w, which covers 11.0.6 to 11.0.9. The package
   installs none of them, so nothing changes for anyone who uses it (#214).
+- **Development tooling moved to glob 15.0.14 and minimatch 11.0.26.** They replace the versions
+  above under c8, with the packages they depend on, and clear the advisories published since:
+  GHSA-2mvf-44v5-7m6v, GHSA-49wm-jrhm-7jr8, GHSA-69rp-mmxg-f33g, GHSA-c2rc-mfgr-7g6v,
+  GHSA-hp5p-9wvv-f553, GHSA-p9q2-3w37-w9wr, GHSA-ph72-6qx5-m2gq, GHSA-w4g8-mp59-hhc3 and
+  GHSA-x3pc-7mcg-p4r2. The package installs none of them, so nothing changes for anyone who uses it.
 
 - **`createEngine` refuses the published test key.** `TEST_KNOWLEDGE_KEY` from
   `district-assurance/testing` is now taken only by an engine `createTestEngine` builds. A test
