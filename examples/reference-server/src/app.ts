@@ -1169,6 +1169,7 @@ export const PAGE_TEXT = {
     records: "Records filed",
     fingerprint: "fingerprint",
     payments: "Payments",
+    minorUnits: (amount: number, currency: string) => `${amount} minor units (${currency.toUpperCase()})`,
     consents: "Consents",
     none: "none",
     ledger: "Audit ledger",
@@ -1199,6 +1200,7 @@ export const PAGE_TEXT = {
     records: "Formulaires déposés",
     fingerprint: "empreinte",
     payments: "Paiements",
+    minorUnits: (amount: number, currency: string) => `${amount} unités mineures (${currency.toUpperCase()})`,
     consents: "Consentements",
     none: "aucun",
     ledger: "Registre d'audit",
@@ -1237,6 +1239,16 @@ function receiptPage(receipt: SignedReceipt, keys: Parameters<typeof verifyRecei
   const t = PAGE_TEXT[locale];
   const b = receipt.body;
   const list = (items: string[]) => (items.length === 0 ? t.none : items.join("; "));
+  // A receipt signed before the currency table can name a currency the engine does not know the
+  // decimals of: its recorded number is shown as it is, never with guessed decimals.
+  const amount = (minor: number, currency: string): string => {
+    try {
+      return formatAmount(locale, minor, currency);
+    } catch (error) {
+      if (!(error instanceof EngineError && error.code === "invalid_input")) throw error;
+      return t.minorUnits(minor, currency);
+    }
+  };
   const methods = b.verification.methods.map((m) => word(t.methods, m)).join(", ");
   const rows: Array<[string, string]> = [
     [t.receipt, b.receiptId],
@@ -1244,7 +1256,7 @@ function receiptPage(receipt: SignedReceipt, keys: Parameters<typeof verifyRecei
     [t.ended, b.endedAt],
     [t.identity, t.level(b.verification.level, methods)],
     [t.records, list(b.records.map((r) => `${r.formId}, ${t.fingerprint} ${r.digest}`))],
-    [t.payments, list(b.payments.map((p) => `${formatAmount(locale, p.amountMinor, p.currency)}, ${word(t.status, p.status)}`))],
+    [t.payments, list(b.payments.map((p) => `${amount(p.amountMinor, p.currency)}, ${word(t.status, p.status)}`))],
     [t.consents, list(b.consents.map((c) => `${c.purpose}: ${word(t.answer, c.answer)}`))],
     [t.ledger, t.head(b.ledger.seq, b.ledger.hash)],
   ];
