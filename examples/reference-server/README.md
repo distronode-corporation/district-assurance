@@ -38,7 +38,7 @@ the repository's README.md, "The reference server":
 | `GET /demo/flows` | the flows and their step names |
 | `POST /demo/runs` | `{"flow": "deposit"}` starts a run (`201`) and answers its `runKey`, once; nothing runs yet |
 | `GET /demo/runs/:runId` | with the run's key in `X-Run-Key`: the run, its step results, session state, flow position, ledger entries |
-| `POST /demo/runs/:runId/next` | with the run's key in `X-Run-Key`: runs the next step and answers the run (`409` when done or busy) |
+| `POST /demo/runs/:runId/next` | with the run's key in `X-Run-Key`: runs the next step and answers the run (`409` when done or busy, `429` when the demo starts no more calls) |
 
 How the page is kept small and safe:
 
@@ -66,6 +66,10 @@ How the page is kept small and safe:
   a visitor who already holds 3 replaces their own oldest. Beyond that it keeps the newest 20 of
   all, so once the pool is full a new run replaces the oldest run, whoever started it. Like the
   rest of this server it is a local demo, not hardened for production.
+- The calls of replaced runs stay in the ledger, so the server starts at most 500 calls for one
+  visitor and 5,000 in all; then the first step of a run answers `429` (`demo_full`) until the
+  server is restarted. Behind a proxy without a `TRUST_PROXY_*` setting all visitors count as one.
+  Each entry of the ledger is checked once, by the first view after it was written.
 - The sample receiver of record deliveries (`POST /webhooks/records`) keeps the idempotency keys it
   has received in memory only, so a restart forgets them and a redelivered record is applied again.
   A real receiver must store them durably, and mark a key received in the same transaction that

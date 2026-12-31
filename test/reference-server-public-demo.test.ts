@@ -142,10 +142,91 @@ describe("the demo UI's runs (#205)", () => {
     }
   });
 
-  it("refuses a per-visitor cap that is not a whole number from 1", () => {
+  it("starts a limited number of calls for each visitor and in all, also when their runs are gone", async () => {
+    const world = createDemoWorld();
+    try {
+      const runs = new DemoRuns(world, 20, SCRIPTS, 1, 2, 3);
+      const firstStep = async (visitor: string) => {
+        const run = await runs.start("entry", visitor);
+        const { ledger } = world;
+        const before = (await ledger.head()).seq;
+        const answer = await runs.step(run.runId, run.runKey);
+        return { answer: answer.ok ? "started" : answer, wrote: (await ledger.head()).seq > before, run };
+      };
+      const full = { ok: false, status: 429, error: "demo_full" };
+      for (let i = 0; i < 2; i++) assert.equal((await firstStep("198.51.100.1")).answer, "started");
+      const third = await firstStep("198.51.100.1");
+      assert.deepEqual([third.answer, third.wrote], [full, false], "a visitor's third call is not started");
+      const view = await runs.view(third.run.runId, third.run.runKey);
+      assert.ok(view.ok);
+      assert.deepEqual([view.view.next, view.view.done, view.view.callId], [0, false, null], "and the run is as it was");
+      const other = await firstStep("198.51.100.2");
+      assert.equal(other.answer, "started", "another visitor still has theirs");
+      assert.deepEqual((await firstStep("198.51.100.3")).answer, full, "until all visitors together have had 3");
+      assert.equal((await runs.step(other.run.runId, other.run.runKey)).ok, true, "a call that was started goes on");
+    } finally {
+      await world.close();
+    }
+  });
+
+  it("reads each ledger entry once for the chain and once for a run, however often a run is viewed", async () => {
+    const world = createDemoWorld();
+    try {
+      const seed = async (n: number) => {
+        for (let i = 0; i < n; i++) await world.ledger.append({ callId: "seed", actor: "system", event: "module.event", at: "2026-01-01T00:00:00.000Z", detail: { i } });
+      };
+      await seed(300);
+      let read = 0;
+      const list = world.ledger.list.bind(world.ledger);
+      world.ledger.list = async (from?: number, limit?: number) => {
+        const page = await list(from, limit);
+        read += page.length;
+        return page;
+      };
+      const runs = new DemoRuns(world);
+      const run = await runs.start("entry", "198.51.100.1");
+      assert.deepEqual(run.chain, { ok: true, entries: 300 });
+      assert.equal((await runs.step(run.runId, run.runKey)).ok, true);
+      await seed(5);
+      const total = (await world.ledger.head()).seq;
+      for (let i = 0; i < 10; i++) {
+        const seen = await runs.view(run.runId, run.runKey);
+        assert.ok(seen.ok);
+        assert.deepEqual(seen.view.chain, { ok: true, entries: total });
+        assert.deepEqual(seen.view.ledger, (await list()).filter((e) => e.callId === seen.view.callId));
+      }
+      assert.equal(read, total + (total - 300), "the whole ledger once, and what came after the run's start once more");
+    } finally {
+      await world.close();
+    }
+  });
+
+  it("says so when an entry written later does not continue the chain, and keeps saying so", async () => {
+    const world = createDemoWorld();
+    try {
+      const runs = new DemoRuns(world);
+      const run = await runs.start("entry", "198.51.100.1");
+      assert.equal((await runs.step(run.runId, run.runKey)).ok, true);
+      const list = world.ledger.list.bind(world.ledger);
+      await world.ledger.append({ callId: null, actor: "system", event: "module.event", at: "2026-01-01T00:00:00.000Z", detail: {} });
+      world.ledger.list = async (from?: number, limit?: number) => (await list(from, limit)).map((e) => ({ ...e, detail: { changed: true } }));
+      const checked = (await world.ledger.head()).seq - 1;
+      for (let i = 0; i < 2; i++) {
+        const seen = await runs.view(run.runId, run.runKey);
+        assert.ok(seen.ok);
+        assert.deepEqual(seen.view.chain, { ok: false, entries: checked });
+      }
+    } finally {
+      await world.close();
+    }
+  });
+
+  it("refuses a limit that is not a whole number from 1", () => {
     const world = createDemoWorld();
     for (const cap of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
       assert.throws(() => new DemoRuns(world, 20, SCRIPTS, cap), /maxPerVisitor must be a whole number from 1/, String(cap));
+      assert.throws(() => new DemoRuns(world, 20, SCRIPTS, 3, cap), /maxCallsPerVisitor must be a whole number from 1/, String(cap));
+      assert.throws(() => new DemoRuns(world, 20, SCRIPTS, 3, 500, cap), /maxCalls must be a whole number from 1/, String(cap));
     }
   });
 
