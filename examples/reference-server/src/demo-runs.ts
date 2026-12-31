@@ -11,6 +11,10 @@
 // hash is kept. Each visitor (the caller the rate limit counts) holds a few runs at most, beside
 // the shared pool, so one visitor starting run after run replaces their own older ones, and takes
 // at most that many places in the pool.
+//
+// Every call stays in the shared ledger after its run is gone, so the process starts a limited
+// number of calls, for each visitor and in total, and a view asks for the entries written since the
+// last one, not for the whole ledger every time. Once the chain is broken, it asks for all of them.
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 
 import { EngineError, verifyChain, type AuditEntry, type FlowPosition, type SessionState } from "../../../src/index.ts";
@@ -42,7 +46,11 @@ export interface RunView extends FlowView {
   position: FlowPosition | null;
   /** This call's entries, in order. */
   ledger: AuditEntry[];
-  /** The whole ledger's hash chain (every run's calls share one ledger). */
+  /**
+   * The whole ledger's hash chain (every run's calls share one ledger), and how many entries were
+   * found intact. Each entry is checked once, by the first view after it was written; every view
+   * checks that the ledger still ends where the entries checked so far end.
+   */
   chain: { ok: boolean; entries: number };
   /** The receipt's capability link (`/r/<token>`), once the call ended with a receipt. */
   receiptLink: string | null;
@@ -57,7 +65,7 @@ export interface StartedRun extends RunView {
 /** The longest run key a request may send; longer is refused unread. */
 const MAX_RUN_KEY_LENGTH = 64;
 
-export type RunAnswer = { ok: true; view: RunView } | { ok: false; status: 404 | 409; error: "not_found" | "busy" | "done" };
+export type RunAnswer = { ok: true; view: RunView } | { ok: false; status: 404 | 409 | 429; error: "not_found" | "busy" | "done" | "demo_full" };
 
 interface Run {
   runId: string;
@@ -68,6 +76,9 @@ interface Run {
   flow: string;
   call: ScriptRun;
   results: StepResult[];
+  /** This call's ledger entries up to `readTo`, the last entry this run has looked at. */
+  entries: AuditEntry[];
+  readTo: number;
   busy: boolean;
   failed: boolean;
   /** Steps and views of one run take turns, so a view never mixes a step's before and after. */
@@ -78,19 +89,34 @@ export class DemoRuns {
   readonly #world: DemoWorld;
   readonly #max: number;
   readonly #maxPerVisitor: number;
+  readonly #maxCallsPerVisitor: number;
+  readonly #maxCalls: number;
   readonly #scripts: Scripts;
   readonly #runs = new Map<string, Run>();
+  /** Calls started since the process began, by visitor; a visitor is in it only with a call counted in `#calls`. */
+  readonly #callsBy = new Map<string, number>();
+  #calls = 0;
+  /** The ledger's chain as far as it was checked; not checked further once it is broken. */
+  #chain: { ok: boolean; head?: { seq: number; hash: string } } = { ok: true };
+  /** Checks of the chain take turns: each goes on from where the last one ended. */
+  #checking: Promise<unknown> = Promise.resolve();
 
   /**
    * Keeps the newest `maxRuns` runs (default 20), and each visitor's newest `maxPerVisitor` (default
-   * 3); an older run answers 404. `scripts` defaults to the demo's four flows.
+   * 3); an older run answers 404. Starts at most `maxCallsPerVisitor` calls for one visitor (default
+   * 500) and `maxCalls` in all (default 5,000) until the process restarts; the first step of a run
+   * beyond that answers 429. `scripts` defaults to the demo's four flows.
    */
-  constructor(world: DemoWorld, maxRuns = 20, scripts: Scripts = SCRIPTS, maxPerVisitor = 3) {
-    if (!Number.isSafeInteger(maxPerVisitor) || maxPerVisitor < 1) throw new RangeError("maxPerVisitor must be a whole number from 1");
+  constructor(world: DemoWorld, maxRuns = 20, scripts: Scripts = SCRIPTS, maxPerVisitor = 3, maxCallsPerVisitor = 500, maxCalls = 5000) {
+    for (const [name, value] of Object.entries({ maxPerVisitor, maxCallsPerVisitor, maxCalls })) {
+      if (!Number.isSafeInteger(value) || value < 1) throw new RangeError(`${name} must be a whole number from 1`);
+    }
     this.#world = world;
     this.#max = maxRuns;
     this.#scripts = scripts;
     this.#maxPerVisitor = maxPerVisitor;
+    this.#maxCallsPerVisitor = maxCallsPerVisitor;
+    this.#maxCalls = maxCalls;
   }
 
   /** Whether `flow` is one of these runs' scripts. */
@@ -117,6 +143,8 @@ export class DemoRuns {
       flow,
       call: { callId: "", linkId: "", receipt: null, receiptToken: null },
       results: [],
+      entries: [],
+      readTo: (await this.#world.ledger.head()).seq,
       busy: false,
       failed: false,
       turn: Promise.resolve(),
@@ -149,6 +177,8 @@ export class DemoRuns {
     const steps = this.#scripts[run.flow]!;
     const index = run.results.length;
     if (run.failed || index >= steps.length) return { ok: false, status: 409, error: "done" };
+    // Every script's first step starts its call.
+    if (index === 0 && !this.#countCall(run.visitor)) return { ok: false, status: 429, error: "demo_full" };
     run.busy = true;
     try {
       return { ok: true, view: await this.#inTurn(run, () => this.#runStep(run, index)) };
@@ -186,11 +216,73 @@ export class DemoRuns {
     return next;
   }
 
+  /** Counts one more call for `visitor`, unless they or all visitors together have had theirs. */
+  #countCall(visitor: string): boolean {
+    const own = this.#callsBy.get(visitor) ?? 0;
+    if (own >= this.#maxCallsPerVisitor || this.#calls >= this.#maxCalls) return false;
+    this.#callsBy.set(visitor, own + 1);
+    this.#calls += 1;
+    return true;
+  }
+
+  /**
+   * Checks the entries written since the last check, once the checks before it are done. Answers the
+   * chain, and the seq the ledger ended at.
+   */
+  #checkChain(): Promise<{ chain: RunView["chain"]; end: number }> {
+    const next = this.#checking.then(() => this.#checkNext());
+    this.#checking = next.catch(() => undefined);
+    return next;
+  }
+
+  /**
+   * The new entries must lead from the last one checked to the ledger's head. A ledger that is
+   * shorter than what was checked, or that ends in another entry, has none that do, and is as broken
+   * as one with a changed entry.
+   */
+  async #checkNext(): Promise<{ chain: RunView["chain"]; end: number }> {
+    const { ledger } = this.#world;
+    const end = await ledger.head();
+    const { ok, head } = this.#chain;
+    if (ok) {
+      const from = head?.seq ?? 0;
+      const check = verifyChain(end.seq > from ? await ledger.list(from + 1, end.seq - from) : [], head);
+      const whole = check.ok && check.head.seq === end.seq && check.head.hash === end.hash;
+      this.#chain = whole ? check : { ok: false, ...(head === undefined ? {} : { head }) };
+    }
+    return { chain: { ok: this.#chain.ok, entries: this.#chain.head?.seq ?? 0 }, end: end.seq };
+  }
+
+  /**
+   * This run's call's entries up to `end`, where the ledger ended when its chain was checked; asks
+   * only for what was written since the run's last view, while the chain is intact.
+   */
+  async #entries(run: Run, callId: string, end: number): Promise<AuditEntry[]> {
+    if (end < run.readTo) {
+      // The ledger no longer holds the entries after `end`: neither does the view.
+      run.entries = run.entries.filter((entry) => entry.seq <= end);
+      run.readTo = end;
+    }
+    if (end > run.readTo) {
+      for (const entry of await this.#world.ledger.list(run.readTo + 1, end - run.readTo)) {
+        if (entry.callId === callId) run.entries.push(entry);
+        run.readTo = entry.seq;
+      }
+    }
+    return structuredClone(run.entries);
+  }
+
   async #view(run: Run): Promise<RunView> {
-    const { engine, ledger } = this.#world;
+    const { engine } = this.#world;
     const callId = run.call.callId === "" ? null : run.call.callId;
-    const all = await ledger.list();
-    const chain = verifyChain(all);
+    const state = callId === null ? null : await engine.state(callId);
+    const position = callId === null ? null : await engine.flowPosition(callId);
+    const { chain, end } = await this.#checkChain();
+    if (!chain.ok) {
+      // The ledger may hold other entries now, as many as before: show the ones it holds.
+      run.entries = [];
+      run.readTo = 0;
+    }
     return {
       runId: run.runId,
       ...this.#describe(run.flow),
@@ -198,10 +290,10 @@ export class DemoRuns {
       done: run.failed || run.results.length === this.#scripts[run.flow]!.length,
       results: structuredClone(run.results),
       callId,
-      state: callId === null ? null : await engine.state(callId),
-      position: callId === null ? null : await engine.flowPosition(callId),
-      ledger: callId === null ? [] : all.filter((entry) => entry.callId === callId),
-      chain: { ok: chain.ok, entries: all.length },
+      state,
+      position,
+      ledger: callId === null ? [] : await this.#entries(run, callId, end),
+      chain,
       receiptLink: run.call.receiptToken === null ? null : `/r/${run.call.receiptToken}`,
     };
   }

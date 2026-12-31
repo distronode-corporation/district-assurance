@@ -45,29 +45,31 @@ const statuses = (answer: string) => [...answer.matchAll(/HTTP\/1\.1 (\d{3}) /g)
 describe("an upload that outlasts its deadline", () => {
   const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
 
-  async function setup(ctx: TestContext) {
+  async function setup(ctx: TestContext, limits: { timeoutMs?: number; activeMax?: number } = {}) {
     const t = createTestEngine();
     const documents = new MemoryDocumentStore();
     await t.records.putIntakeRecord({ recordId: "rec_1", workspaceId: t.engine.workspaceId, callId: "call_1", subjectKey: null, formId: "f", formVersion: "1", values: {}, digest: "0".repeat(64), confirmedBy: "voice", confirmedAt: "2026-01-01T00:00:00.000Z" });
     await t.records.confirmIntakeRecord(t.engine.workspaceId, "rec_1");
     let scans = 0;
-    let finish: () => void = () => undefined;
+    let finish: (error?: Error) => void = () => undefined;
     const scanner = {
       scan: () => {
         scans += 1;
-        return new Promise<{ clean: boolean }>((resolve) => (finish = () => resolve({ clean: true })));
+        return new Promise<{ clean: boolean }>((resolve, reject) => (finish = (error) => (error === undefined ? resolve({ clean: true }) : reject(error))));
       },
     };
     const logs: RequestLog[] = [];
-    const s = await serve(ctx, { uploads: { documents, scanner, ids: t.ids }, timeoutMs: 100, log: (e) => logs.push(e) }, t);
-    const { token } = await createUploadLink({ callId: "call_1", recordId: "rec_1" }, { workspaceId: t.engine.workspaceId, documents, clock: t.clock, records: t.records });
-    const send = async () => {
+    const { timeoutMs = 100, activeMax } = limits;
+    const s = await serve(ctx, { uploads: { documents, scanner, ids: t.ids, ...(activeMax === undefined ? {} : { activeMax }) }, timeoutMs, log: (e) => logs.push(e) }, t);
+    const link = async () => (await createUploadLink({ callId: "call_1", recordId: "rec_1" }, { workspaceId: t.engine.workspaceId, documents, clock: t.clock, records: t.records })).token;
+    const token = await link();
+    const send = async (to = token) => {
       const body = new FormData();
       body.append("file", new Blob([JPEG], { type: "image/jpeg" }), "photo.jpg");
-      const res = await fetch(`${s.base}/u/${token}`, { method: "POST", body });
+      const res = await fetch(`${s.base}/u/${to}`, { method: "POST", body });
       return { status: res.status, retryAfter: res.headers.get("retry-after"), html: await res.text() };
     };
-    return { t, documents, send, finish: () => finish(), scans: () => scans, logs };
+    return { t, documents, token, port: s.port, link, send, finish: () => finish(), lastScan: () => finish, scans: () => scans, logs };
   }
 
   it("answers a retry with the same link the outcome it kept: 201 and the same document", async (ctx) => {
@@ -100,6 +102,197 @@ describe("an upload that outlasts its deadline", () => {
     await sleep(50);
     assert.equal((await u.send()).status, 201);
     assert.equal(u.documents.documents().length, 1);
+  });
+
+  /** Starts an upload on a raw socket and leaves its body unfinished; answers once the server looked the link up. */
+  async function startUpload(u: Awaited<ReturnType<typeof setup>>, token: string) {
+    const opened = Promise.withResolvers<void>();
+    const getUploadLink = u.documents.getUploadLink.bind(u.documents);
+    u.documents.getUploadLink = async (workspaceId, tokenHash) => {
+      const link = await getUploadLink(workspaceId, tokenHash);
+      setImmediate(opened.resolve);
+      return link;
+    };
+    const socket = connect(u.port, "127.0.0.1");
+    socket.on("error", () => undefined);
+    socket.write(
+      [
+        `POST /u/${token} HTTP/1.1`,
+        "host: 127.0.0.1",
+        "content-type: multipart/form-data; boundary=hold",
+        "content-length: 1024",
+        "",
+        '--hold\r\ncontent-disposition: form-data; name="file"; filename="photo.jpg"\r\ncontent-type: image/jpeg\r\n\r\n',
+      ].join("\r\n"),
+    );
+    await opened.promise;
+    u.documents.getUploadLink = getUploadLink;
+    return socket;
+  }
+
+  it("takes one upload of a link at a time: a second one is refused while the first one's body arrives", async (ctx) => {
+    const u = await setup(ctx, { timeoutMs: 10_000 });
+    const socket = await startUpload(u, u.token);
+    const during = await u.send();
+    assert.deepEqual([during.status, during.retryAfter], [503, "10"]);
+    assert.match(during.html, /still being checked/);
+    assert.equal(u.scans(), 0, "the second one was not scanned");
+    // The first one breaks off: the link is unspent and free again.
+    socket.destroy();
+    await sleep(50);
+    const again = u.send();
+    while (u.scans() === 0) await sleep(5);
+    u.finish();
+    assert.equal((await again).status, 201);
+  });
+
+  it("takes activeMax uploads at once, and leaves the link of one more unspent", async (ctx) => {
+    const u = await setup(ctx, { timeoutMs: 10_000, activeMax: 1 });
+    const second = await u.link();
+    const socket = await startUpload(u, u.token);
+    const refused = await u.send(second);
+    assert.deepEqual([refused.status, refused.retryAfter], [503, "10"]);
+    assert.match(refused.html, /cannot take your document right now/);
+    assert.match(refused.html, /<form/, "the page still offers the form");
+    assert.equal(u.scans(), 0);
+    socket.destroy();
+    await sleep(50);
+    const again = u.send(second);
+    while (u.scans() === 0) await sleep(5);
+    u.finish();
+    assert.equal((await again).status, 201);
+  });
+
+  it("frees the place of an upload whose client left while its link was looked up", async (ctx) => {
+    const u = await setup(ctx, { timeoutMs: 10_000, activeMax: 1 });
+    const second = await u.link();
+    const getUploadLink = u.documents.getUploadLink.bind(u.documents);
+    const asked = Promise.withResolvers<void>();
+    const lookup = Promise.withResolvers<void>();
+    u.documents.getUploadLink = async (workspaceId, tokenHash) => {
+      asked.resolve();
+      await lookup.promise;
+      return getUploadLink(workspaceId, tokenHash);
+    };
+    const socket = connect(u.port, "127.0.0.1");
+    socket.on("error", () => undefined);
+    socket.write(`POST /u/${u.token} HTTP/1.1\r\nhost: 127.0.0.1\r\ncontent-type: multipart/form-data; boundary=x\r\ncontent-length: 1024\r\n\r\n--x`);
+    await asked.promise;
+    socket.destroy();
+    await sleep(50);
+    lookup.resolve();
+    await sleep(50);
+    u.documents.getUploadLink = getUploadLink;
+    // Its place is free, and so is its link: it was never read.
+    for (const token of [second, u.token]) {
+      const scans = u.scans();
+      const status = u.send(token).then((answer) => answer.status);
+      let refused: unknown;
+      while (u.scans() === scans && refused === undefined) refused = await Promise.race([status, sleep(5)]);
+      u.finish();
+      assert.equal(await status, 201);
+    }
+  });
+
+  it("answers an upload whose link was spent while it was looked up what the first one gets, not that the link is used", async (ctx) => {
+    for (const finished of [false, true]) {
+      const u = await setup(ctx, { timeoutMs: 10_000 });
+      const getUploadLink = u.documents.getUploadLink.bind(u.documents);
+      const asked = Promise.withResolvers<void>();
+      const lookup = Promise.withResolvers<void>();
+      u.documents.getUploadLink = async (workspaceId, tokenHash) => {
+        u.documents.getUploadLink = getUploadLink;
+        asked.resolve();
+        await lookup.promise;
+        return getUploadLink(workspaceId, tokenHash);
+      };
+      const second = u.send();
+      await asked.promise;
+      const first = u.send();
+      while (u.scans() === 0) await sleep(5);
+      if (finished) {
+        u.finish();
+        assert.equal((await first).status, 201);
+      }
+      lookup.resolve();
+      const answer = await second;
+      if (finished) {
+        assert.equal(answer.status, 201);
+        assert.equal(answer.html, (await first).html, "the same document's page");
+      } else {
+        assert.deepEqual([answer.status, answer.retryAfter], [503, "10"]);
+        assert.match(answer.html, /still being checked/);
+        u.finish();
+        assert.equal((await first).status, 201);
+      }
+      assert.equal(u.scans(), 1, "one file was scanned");
+      assert.equal(u.documents.documents().length, 1);
+    }
+  });
+
+  it("frees the place of an upload that is refused", async (ctx) => {
+    const u = await setup(ctx, { timeoutMs: 10_000, activeMax: 1 });
+    for (let i = 0; i < 3; i++) {
+      const res = await fetch(`http://127.0.0.1:${u.port}/u/${u.token}`, { method: "POST", headers: { "content-type": "multipart/form-data; boundary=x" }, body: "--x--" });
+      assert.equal(res.status, 400);
+      await res.text();
+    }
+  });
+
+  /** Waits for `done` without a timer, for a test whose timers are mocked; ends with the test. */
+  const until = async (ctx: TestContext, done: () => boolean) => {
+    while (!done()) {
+      ctx.signal.throwIfAborted();
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+
+  it("ends an upload whose scan has not answered after a minute, and frees its place", { timeout: 20_000 }, async (ctx) => {
+    const u = await setup(ctx, { timeoutMs: 120_000, activeMax: 1 });
+    const second = await u.link();
+    ctx.mock.timers.enable({ apis: ["setTimeout"] });
+    const first = u.send();
+    await until(ctx, () => u.scans() === 1);
+    ctx.mock.timers.tick(59_999);
+    assert.match((await u.send(second)).html, /cannot take your document right now/, "the scan still has its place");
+    ctx.mock.timers.tick(1);
+    const failed = await first;
+    assert.equal(failed.status, 503);
+    assert.match(failed.html, /could not be checked right now/);
+    assert.deepEqual(await u.send(), failed, "the link is spent, and a retry gets the same answer");
+    assert.equal(u.scans(), 1);
+    const next = u.send(second);
+    await until(ctx, () => u.scans() === 2);
+    u.finish();
+    assert.equal((await next).status, 201);
+  });
+
+  it("changes nothing when a scan answers after its minute, or fails then", { timeout: 20_000 }, async (ctx) => {
+    ctx.mock.timers.enable({ apis: ["setTimeout"] });
+    for (const late of [undefined, new Error("late")]) {
+      const u = await setup(ctx, { timeoutMs: 120_000, activeMax: 1 });
+      const [second, third] = [await u.link(), await u.link()];
+      const first = u.send();
+      await until(ctx, () => u.scans() === 1);
+      const answerLate = u.lastScan();
+      ctx.mock.timers.tick(60_000);
+      const failed = await first;
+      assert.equal(failed.status, 503);
+      // The only place is another upload's by now.
+      const running = u.send(second);
+      await until(ctx, () => u.scans() === 2);
+      answerLate(late);
+      let refused: Awaited<ReturnType<typeof u.send>> | undefined;
+      void u.send(third).then((answer) => (refused = answer));
+      await until(ctx, () => refused !== undefined || u.scans() > 2);
+      assert.equal(u.scans(), 2, "the other upload keeps its place");
+      assert.match(refused!.html, /cannot take your document right now/);
+      assert.equal(u.documents.documents().length, 0, "the late file is not taken");
+      assert.deepEqual(await u.send(), failed, "and its link still gets the answer it got");
+      u.finish();
+      assert.equal((await running).status, 201);
+      assert.equal(u.documents.documents().length, 1);
+    }
   });
 
   it("answers a retry after the link's lifetime with the refusal any used link gets", async (ctx) => {
@@ -240,11 +433,13 @@ describe("a full store of kept upload outcomes", () => {
 
   it("refuses a cap that is not a whole number from 1", () => {
     const t = createTestEngine();
-    for (const keptMax of [0, -1, 1.5, Number.NaN]) {
-      assert.throws(
-        () => createReferenceServer({ engine: t.engine, stripeSecrets: { identity: [], payments: [] }, clock: t.clock, uploads: { documents: new MemoryDocumentStore(), scanner: { scan: async () => ({ clean: true }) }, keptMax } }),
-        /uploads.keptMax must be a whole number from 1/,
-      );
+    for (const name of ["keptMax", "activeMax"]) {
+      for (const cap of [0, -1, 1.5, Number.NaN]) {
+        assert.throws(
+          () => createReferenceServer({ engine: t.engine, stripeSecrets: { identity: [], payments: [] }, clock: t.clock, uploads: { documents: new MemoryDocumentStore(), scanner: { scan: async () => ({ clean: true }) }, [name]: cap } }),
+          new RegExp(`uploads.${name} must be a whole number from 1`),
+        );
+      }
     }
   });
 });

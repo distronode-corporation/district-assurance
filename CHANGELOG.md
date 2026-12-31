@@ -95,6 +95,8 @@ go through quietly now refuse with a clear error; each is listed below with what
 
 ### Changed
 
+- **Checks on `main` run on Linux and Windows.** Pull requests, the merge queue and releases still
+  run on macOS too.
 - **The README shows the OpenSSF Baseline badge.** It sits right after the OpenSSF Best
   Practices badge and links to the same project page (#237).
 - **Contributions carry a sign-off, and the security timeline is written down.** Commits in a
@@ -184,6 +186,19 @@ go through quietly now refuse with a clear error; each is listed below with what
 
 ### Fixed
 
+- **The reference server reads one upload of a link at a time.** Two uploads on the same upload
+  link were both read into memory, and only then was the second one turned away. The second now
+  gets its answer (503, try again) before its file is read. At most 8 uploads run at once
+  (`uploads.activeMax`); one more gets a 503 and can use its link later. An upload whose client is
+  gone before its file is read ends there and leaves its link unspent; it used to wait for ever. A
+  scan that has not answered after 60 seconds counts as failed (503, ask for a new link), and its
+  upload no longer takes up a place.
+- **The demo UI checks each ledger entry once.** Every view of a run copied and checked the ledger
+  of all runs again. A view now asks for the entries written since the last one, and says that the
+  chain is broken when the ledger has become shorter or ends in another entry; it then shows the
+  entries the ledger holds now. One visitor can start 500 calls and all visitors together 5,000
+  before the server has to be restarted; the first step of a run after that answers 429
+  (`demo_full`), the page says so, and its step buttons are off.
 - **A dispute outcome with a malformed account is refused.** `applyDisputeOutcome` now throws
   `invalid_input` when `account` is given and is not text, `null` included, as `applyRefundOutcome`
   already did. It used to answer `{applied: false}`, so a host that sent `null` for a platform

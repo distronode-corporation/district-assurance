@@ -38,7 +38,7 @@ the repository's README.md, "The reference server":
 | `GET /demo/flows` | the flows and their step names |
 | `POST /demo/runs` | `{"flow": "deposit"}` starts a run (`201`) and answers its `runKey`, once; nothing runs yet |
 | `GET /demo/runs/:runId` | with the run's key in `X-Run-Key`: the run, its step results, session state, flow position, ledger entries |
-| `POST /demo/runs/:runId/next` | with the run's key in `X-Run-Key`: runs the next step and answers the run (`409` when done or busy) |
+| `POST /demo/runs/:runId/next` | with the run's key in `X-Run-Key`: runs the next step and answers the run (`409` when done or busy, `429` when the demo starts no more calls) |
 
 How the page is kept small and safe:
 
@@ -66,10 +66,25 @@ How the page is kept small and safe:
   a visitor who already holds 3 replaces their own oldest. Beyond that it keeps the newest 20 of
   all, so once the pool is full a new run replaces the oldest run, whoever started it. Like the
   rest of this server it is a local demo, not hardened for production.
+- The calls of replaced runs stay in the ledger, so the server starts at most 500 calls for one
+  visitor and 5,000 in all; then the first step of a run answers `429` (`demo_full`) until the
+  server is restarted. Behind a proxy without a `TRUST_PROXY_*` setting all visitors count as one.
+- A view checks the ledger entries written since the last check, and that the ledger still ends
+  where the checked entries end; an entry checked before is not checked again. The ledger kept in
+  memory still goes through its whole array to select the new ones. Once the chain is broken, each
+  view reads the run's entries from the ledger again, so it shows the ones the ledger holds now.
 - The sample receiver of record deliveries (`POST /webhooks/records`) keeps the idempotency keys it
   has received in memory only, so a restart forgets them and a redelivered record is applied again.
   A real receiver must store them durably, and mark a key received in the same transaction that
   applies the record.
+
+## Document uploads
+
+With `uploads`, the server asks your `scanner` about each file it takes. A scan that has not
+answered after 60 seconds counts as failed: the page says that the file could not be checked, the
+link is spent, the upload's place among the `uploads.activeMax` is free again, and a later answer
+changes nothing. The server cannot stop the scan itself, so the file stays in memory until your
+scanner lets go of it.
 
 ## security.txt
 
