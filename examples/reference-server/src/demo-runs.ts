@@ -190,11 +190,14 @@ export class DemoRuns {
     if (run.failed || index >= steps.length) return { ok: false, status: 409, error: "done" };
     run.busy = true;
     try {
-      // Every script's first step starts its call.
-      if (index === 0 && ((await this.#world.ledger.head()).seq >= this.#maxLedger || !this.#countCall(run.visitor))) {
-        return { ok: false, status: 429, error: "demo_full" };
-      }
-      return { ok: true, view: await this.#inTurn(run, () => this.#runStep(run, index)) };
+      // In its turn from the start: a view asked for while the ledger is asked comes after the step too.
+      return await this.#inTurn<RunAnswer>(run, async () => {
+        // Every script's first step starts its call.
+        if (index === 0 && ((await this.#world.ledger.head()).seq >= this.#maxLedger || !this.#countCall(run.visitor))) {
+          return { ok: false, status: 429, error: "demo_full" };
+        }
+        return { ok: true, view: await this.#runStep(run, index) };
+      });
     } finally {
       run.busy = false;
     }

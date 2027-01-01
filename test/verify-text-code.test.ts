@@ -216,7 +216,7 @@ describe("texted codes", () => {
     await t.engine.finishVerification(callId);
     await assert.rejects(t.engine.checkTextCode(callId, "123456"), rejects("invalid_transition"));
     await assert.rejects(t.engine.sendTextCode(callId), rejects("invalid_transition", /while verifying, not while open/));
-    const off = setup();
+    const off = setup({ config: testConfig((c) => { c.modules.badge = { settings: { factors: ["keypad_knowledge"] } }; }) });
     const { callId: offCall } = await off.engine.startCall();
     await off.engine.beginVerification(offCall, { accountNumber: ACCOUNT });
     await off.engine.submitKeypad(offCall, { dob: DOB });
