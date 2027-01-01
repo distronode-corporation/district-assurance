@@ -68,7 +68,9 @@ How the page is kept small and safe:
   rest of this server it is a local demo, not hardened for production.
 - The calls of replaced runs stay in the ledger, so the server starts at most 500 calls for one
   visitor and 5,000 in all; then the first step of a run answers `429` (`demo_full`) until the
-  server is restarted. Behind a proxy without a `TRUST_PROXY_*` setting all visitors count as one.
+  server is restarted. A ledger kept in `STORE_DIR` outlives a restart, so no call starts either once
+  it holds 200,000 entries, which is more than those 5,000 calls write: give the demo a new directory
+  then. Behind a proxy without a `TRUST_PROXY_*` setting all visitors count as one.
 - A view checks the ledger entries written since the last check, and that the ledger still ends
   where the checked entries end; an entry checked before is not checked again. The ledger kept in
   memory still goes through its whole array to select the new ones. Once the chain is broken, each

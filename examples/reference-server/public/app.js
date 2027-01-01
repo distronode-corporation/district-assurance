@@ -306,7 +306,7 @@ async function step() {
     if (error instanceof Error && error.message === "demo_full") {
       // Nothing ran, and trying again cannot help until the server is restarted: no more steps.
       if (current !== null) current.done = true;
-      announce("This run cannot start: the demo has started as many calls as it allows, for you or for everyone. It starts calls again once its server is restarted.");
+      announce("This run cannot start: the demo has started as many calls as it allows, for you or for everyone. It starts calls again once its server is restarted, or is given a new store if that is full.");
       return false;
     }
     announce(`Something went wrong: ${error instanceof Error ? error.message : String(error)}. ${await recover()}`);

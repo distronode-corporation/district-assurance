@@ -184,6 +184,9 @@ go through quietly now refuse with a clear error; each is listed below with what
   other problem in the policy still leaves the steps for the next check, as before.
 - **The demo asks for a texted code.** The reference server's deposits and door use it for level 2,
   beside the carrier check, and `npm run demo` shows it as a step of its own.
+- **The demo UI stops at a full ledger.** A ledger kept in `STORE_DIR` grows over restarts. Once it
+  holds 200,000 entries, the demo starts no new call and answers `429` (`demo_full`), as it does
+  after 5,000 calls, which write fewer entries than that. Give it a new directory then.
 - **Checks on `main` run on Linux and Windows.** Pull requests, the merge queue and releases still
   run on macOS too.
 - **The README shows the OpenSSF Baseline badge.** It sits right after the OpenSSF Best
