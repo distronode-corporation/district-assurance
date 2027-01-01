@@ -6,7 +6,7 @@
 // PIN on the business's line) on one engine call and then a flow on another call of the same
 // phone call can carry the PIN factor across, once, within 5 minutes of the PIN's pass, instead of
 // asking for the PIN again. The PIN factor only: every other factor the second call's policy asks
-// for (a texted or emailed code, a carrier match) is still needed there.
+// for (a texted or emailed code) is still needed there.
 //
 // The call that saw the PIN pass issues a token (`issuePinPass`): 32 random bytes, of which it
 // keeps only the SHA-256, bound to it as a session store reference, so any process of the

@@ -19,9 +19,9 @@ import { builtInModules } from "../src/modules.ts";
 import { ModuleRegistry } from "../src/core/module.ts";
 import { verifyReceipt } from "../src/prove/receipt.ts";
 import { FakeAccessController, FixedClock, TEST_KNOWLEDGE_KEY, generateTestSigner } from "../src/testing/index.ts";
-import { ACCOUNT, DOB, PHONE_ON_FILE, setup, testConfig } from "./helpers.ts";
+import { ACCOUNT, DOB, passTextCode, PHONE_ON_FILE, setup, testConfig } from "./helpers.ts";
 
-const verify = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["entry.open"] };
+const verify = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["entry.open"] };
 const targets = [{ id: "front-door", controller: "lobby", ref: "door-1" }];
 
 function gateConfig(patch: (c: FlowConfig) => void = () => undefined): FlowConfig {
@@ -53,6 +53,7 @@ async function verifiedCall(t: ReturnType<typeof setup>, flow: string | null = n
   await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
   await t.engine.submitKeypad(callId, { dob: DOB });
   await t.engine.checkCarrier(callId);
+  await passTextCode(t, callId);
   assert.equal((await t.engine.finishVerification(callId)).level, 2);
   return callId;
 }
@@ -73,7 +74,7 @@ describe("L1 review: Gate", () => {
   });
 
   it("refuses a flow with more gate.grant steps than maxGrantsPerCall, since it could never complete (T2)", () => {
-    const registry = new ModuleRegistry({ adapters: ["ledger", "records", "carrier", "identity", "messages", "payments", "signer", "pinVerifier", "access", "accessSigner", "counters"], modules: builtInModules() });
+    const registry = new ModuleRegistry({ adapters: ["ledger", "records", "carrier", "identity", "messages", "codes", "payments", "signer", "pinVerifier", "access", "accessSigner", "counters"], modules: builtInModules() });
     const flow = (max: number | undefined, grants: number) =>
       gateConfig((c) => {
         c.modules.gate = { settings: { targets: structuredClone(targets), ...(max === undefined ? {} : { maxGrantsPerCall: max }) } };

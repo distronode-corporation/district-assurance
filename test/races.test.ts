@@ -10,7 +10,7 @@ import { describe, it } from "node:test";
 import type { AuditInput } from "../src/core/adapters.ts";
 import { MemoryAuditLedger } from "../src/prove/ledger.ts";
 import { generateTestSigner } from "../src/testing/index.ts";
-import { ACCOUNT, confirmAmount, DOB, PHONE_ON_FILE, heard, rejects, setup, testConfig, verifiedCall } from "./helpers.ts";
+import { ACCOUNT, confirmAmount, DOB, passTextCode, PHONE_ON_FILE, heard, rejects, setup, testConfig, verifiedCall } from "./helpers.ts";
 
 class FlakyLedger extends MemoryAuditLedger {
   failures = 0;
@@ -198,6 +198,7 @@ describe("overlapping retries", () => {
       await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
       await t.engine.submitKeypad(callId, { dob: DOB });
       await t.engine.checkCarrier(callId);
+      await passTextCode(t, callId);
       await t.engine.finishVerification(callId);
       await confirmAmount(t.engine, callId, { amountMinor: t === a ? 100 : 200, currency: "cad", description: "x", amountSource: "price_list" });
       await t.engine.requestPayment(callId, { amountMinor: t === a ? 100 : 200, currency: "cad", description: "x", amountSource: "price_list" });

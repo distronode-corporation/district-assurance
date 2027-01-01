@@ -31,9 +31,9 @@ import {
   type AccessCodeStore,
 } from "../src/gate/codes.ts";
 import { MemoryCodeStore, TEST_KNOWLEDGE_KEY, createTestEngine, testSubject } from "../src/testing/index.ts";
-import { ACCOUNT, DOB, PHONE_ON_FILE, messages, rejects, setup, testConfig } from "./helpers.ts";
+import { ACCOUNT, DOB, passTextCode, PHONE_ON_FILE, messages, rejects, setup, testConfig } from "./helpers.ts";
 
-const verify = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["entry.open"] };
+const verify = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["entry.open"] };
 const targets = [
   { id: "front-door", controller: "lobby", ref: "door-1" },
   { id: "garage", controller: "lobby", ref: "door-2" },
@@ -76,6 +76,7 @@ async function verified(t: GateTest, flow: string | null = "entry"): Promise<str
   await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
   await t.engine.submitKeypad(callId, { dob: DOB });
   await t.engine.checkCarrier(callId);
+  await passTextCode(t, callId);
   assert.equal((await t.engine.finishVerification(callId)).level, 2);
   return callId;
 }
@@ -109,7 +110,7 @@ function holdSigner(t: GateTest) {
   return { signing, go: () => go() };
 }
 
-const registry = (adapters = ["ledger", "records", "carrier", "identity", "messages", "payments", "signer", "pinVerifier", "access", "accessSigner", "counters"], capabilities: Record<string, unknown> = {}) =>
+const registry = (adapters = ["ledger", "records", "carrier", "identity", "messages", "codes", "payments", "signer", "pinVerifier", "access", "accessSigner", "counters"], capabilities: Record<string, unknown> = {}) =>
   new ModuleRegistry({ adapters, capabilities, modules: builtInModules() });
 
 describe("gate: config", () => {
@@ -139,7 +140,7 @@ describe("gate: config", () => {
 
   it("needs the access adapters, and holds targets to the controllers the engine has", () => {
     assert.deepEqual(validateConfig(gateConfig(), registry()), [], "a registry that knows only adapter names skips the controller check");
-    assert.deepEqual(validateConfig(gateConfig(), registry(["ledger", "records", "carrier", "identity", "messages", "payments", "signer", "pinVerifier", "counters"])), [
+    assert.deepEqual(validateConfig(gateConfig(), registry(["ledger", "records", "carrier", "identity", "messages", "codes", "payments", "signer", "pinVerifier", "counters"])), [
       "modules.gate: needs the access adapter, which the engine does not have",
       "modules.gate: needs the accessSigner adapter, which the engine does not have",
     ]);
@@ -919,6 +920,7 @@ async function codeCall(t: CodesSetup, locale: "en" | "fr" = "en"): Promise<stri
   await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
   await t.engine.submitKeypad(callId, { dob: DOB });
   await t.engine.checkCarrier(callId);
+  await passTextCode(t, callId);
   assert.equal((await t.engine.finishVerification(callId)).level, 2);
   return callId;
 }

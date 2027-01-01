@@ -11,7 +11,7 @@ import { validateConfig, type FlowConfig } from "../src/core/config.ts";
 import type { AssuranceModule } from "../src/core/module.ts";
 import type { StepUpRule } from "../src/core/policy.ts";
 import type { TestEngine } from "../src/testing/index.ts";
-import { ACCOUNT, confirmAmount, DOB, PHONE_ON_FILE, rejects, setup, testConfig, verifiedCall } from "./helpers.ts";
+import { ACCOUNT, confirmAmount, DOB, passTextCode, PHONE_ON_FILE, rejects, setup, testConfig, verifiedCall } from "./helpers.ts";
 
 const RULES: StepUpRule[] = [
   { name: "large_payment", scope: "payment.request", level: 3, amountOverMinor: { cad: 50000 } },
@@ -29,7 +29,7 @@ function stepUpConfig(patch: (c: FlowConfig) => void = () => undefined): FlowCon
     c.policy.stepUp = structuredClone(RULES);
     c.flows = {
       deposit: {
-        steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["payment.request"] }, pay, { type: "trace.receipt" }],
+        steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["payment.request"] }, pay, { type: "trace.receipt" }],
       },
     };
     patch(c);
@@ -55,6 +55,7 @@ async function level2Call(t: TestEngine, flow?: string): Promise<string> {
   await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
   await t.engine.submitKeypad(callId, { dob: DOB });
   await t.engine.checkCarrier(callId);
+  await passTextCode(t, callId);
   assert.equal((await t.engine.finishVerification(callId)).level, 2);
   return callId;
 }
@@ -260,6 +261,7 @@ describe("step-up in a flow", () => {
     await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
     await t.engine.submitKeypad(callId, { dob: DOB });
     await t.engine.checkCarrier(callId);
+    await passTextCode(t, callId);
     await t.engine.finishVerification(callId);
     const position = await t.engine.flowPosition(callId);
     assert.deepEqual([position!.status, position!.index], ["failed", 1]);
@@ -296,8 +298,8 @@ describe("step-up in a flow", () => {
     const t = stepUpSetup();
     const big = stepUpConfig((c) => {
       c.flows.deposit!.steps[1] = { ...pay, amountMinor: 50001 };
-      c.flows.usd = { steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"] }, { ...pay, currency: "usd" }] };
-      c.flows.small = { steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"] }, { ...pay, amountMinor: 50000 }] };
+      c.flows.usd = { steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"] }, { ...pay, currency: "usd" }] };
+      c.flows.small = { steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"] }, { ...pay, amountMinor: 50000 }] };
       c.flows.high = { steps: [{ type: "badge.verify", level: 3, factors: ["keypad_knowledge", "photo_id"] }, { ...pay, amountMinor: 90000 }] };
     });
     assert.deepEqual(validateConfig(big, t.engine.registry), [

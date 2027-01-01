@@ -8,7 +8,7 @@
 //
 // Two scripted calls, run from the page one click at a time:
 //   1. `owner-command`: the owner's PIN on the keypad, to Badge level 1.
-//   2. `visit`: keypad knowledge and a carrier match to level 2; Paylink in platform mode creates a
+//   2. `visit`: keypad knowledge and a texted code to level 2; Paylink in platform mode creates a
 //      real test-mode Checkout Session; you pay it in the browser with a Stripe test card; the demo
 //      reads the session back from Stripe (read only) until it is paid and settles the payment;
 //      the engine's Gate signs a grant, the relay checks it (ES256, workspace, audience, window, replay) and

@@ -15,7 +15,7 @@ import { ModuleRegistry } from "../src/core/module.ts";
 import { builtInModules } from "../src/modules.ts";
 import { RECEIPT_EMAIL_PURPOSE, traceModule } from "../src/prove/trace.ts";
 import { FakeEmailSender, FakeMessageSender, MemoryConsentStore, TEST_KNOWLEDGE_KEY, createTestEngine, testSubject, type TestEngine } from "../src/testing/index.ts";
-import { ACCOUNT, DOB, PHONE_ON_FILE, confirmAmount, rejects, testConfig, wording } from "./helpers.ts";
+import { ACCOUNT, DOB, passTextCode, PHONE_ON_FILE, confirmAmount, rejects, testConfig, wording } from "./helpers.ts";
 
 const EMAIL = "pat.caller@example.test";
 const BUSINESS = "Maple Property Management";
@@ -24,8 +24,8 @@ const textWording = { purpose: "payment_link_text", version: "1", text: { en: "T
 const emailWording = { purpose: "payment_link_email", version: "1", text: { en: "To get it by email at the address on file,", fr: "Pour le recevoir par courriel à l'adresse au dossier," } };
 const receiptEmailWording = { purpose: "receipt_email", version: "1", text: { en: "May we email you a link to your receipt?", fr: "Pouvons-nous vous envoyer votre reçu par courriel?" } };
 const receiptTextsWording = { purpose: "receipt_texts", version: "1", text: { en: "May we text you a receipt?", fr: "Pouvons-nous vous texter un reçu?" } };
-const verify = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["payment.request"] };
-const verifyContact = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["contact.update"] };
+const verify = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["payment.request"] };
+const verifyContact = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["contact.update"] };
 const NEW_PHONE = "+15555550199";
 
 /** A host's outside module: a step that changes contact details in the host's own systems. */
@@ -77,10 +77,10 @@ function config(patch: (c: FlowConfig) => void = () => undefined): FlowConfig {
       // A keypad recheck after the payment, as a flow that re-reads the subject on file (PRV-10's repay).
       "deposit-recheck": { steps: [verify, channel, pay, askEmail, askTexts, { type: "badge.verify", level: 1, factors: ["keypad_knowledge"] }, receipt] },
       // Two payments around a recheck: the first saw no address, the recheck read one the host added.
-      "deposit-late-address": { steps: [verify, channel, pay, { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["payment.request"] }, channel, pay, askEmail, askTexts, receipt] },
+      "deposit-late-address": { steps: [verify, channel, pay, { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["payment.request"] }, channel, pay, askEmail, askTexts, receipt] },
       // A contact change between the payment and the recheck: both the notice and the kept address
       // are read from before the change.
-      "change-recheck": { steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["payment.request", "contact.update"] }, channel, pay, { type: "acme.change_phone" }, askEmail, askTexts, { type: "badge.verify", level: 1, factors: ["keypad_knowledge"] }, receipt] },
+      "change-recheck": { steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["payment.request", "contact.update"] }, channel, pay, { type: "acme.change_phone" }, askEmail, askTexts, { type: "badge.verify", level: 1, factors: ["keypad_knowledge"] }, receipt] },
       // Each consent question asked only of the caller whose payment channel it is for (issue #179).
       "deposit-conditional": { steps: [verify, channel, pay, { ...askEmail, when: { paymentChannel: "email" } }, { ...askTexts, when: { paymentChannel: "text" } }, receipt] },
       // The question asked while the choice is still pending, before the link is sent.
@@ -110,6 +110,7 @@ async function verified(t: TestEngine, flow = "deposit", locale: "en" | "fr" = "
   await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
   await t.engine.submitKeypad(callId, { dob: DOB });
   await t.engine.checkCarrier(callId);
+  await passTextCode(t, callId);
   assert.equal((await t.engine.finishVerification(callId)).level, 2);
   return callId;
 }
@@ -615,6 +616,7 @@ describe("receipt link email", () => {
     await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
     await t.engine.submitKeypad(callId, { dob: DOB });
     await t.engine.checkCarrier(callId);
+    await passTextCode(t, callId);
     await t.engine.finishVerification(callId);
     // The call kept its first look at the subject: no address. The address the host added since is
     // not the kept one, so email is not offered for the second payment either, the same rule the
@@ -651,7 +653,7 @@ describe("receipt link email", () => {
 
 describe("receipt email channels config", () => {
   const registry = (adapters: string[]) => new ModuleRegistry({ adapters, modules: builtInModules() });
-  const ALL = ["ledger", "records", "carrier", "identity", "messages", "emails", "payments", "signer", "counters"];
+  const ALL = ["ledger", "records", "carrier", "identity", "messages", "codes", "emails", "payments", "signer", "counters"];
 
   it("the channels setting is validated, and email needs its wording", () => {
     const at = (channels: unknown, wordings: unknown = [structuredClone(wording), receiptEmailWording, receiptTextsWording]) =>

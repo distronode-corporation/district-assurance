@@ -18,9 +18,8 @@ import type { AttemptCounters, AuditEntry, SubjectRecord } from "../core/adapter
 import { EngineError } from "../core/errors.ts";
 import { assertFlowNotEnded, currentStep } from "../core/flow.ts";
 import { hexDigestsEqual, sha256Hex } from "../core/hash.ts";
-import { capCallLevel } from "../core/policy.ts";
 import type { CallRecord, EngineRuntime } from "../core/runtime.ts";
-import { BADGE, type BadgeSlice } from "./badge.ts";
+import { BADGE, grantLevel, type BadgeSlice } from "./badge.ts";
 import { isCallingNumber } from "./counters.ts";
 import { hiddenCounterKey } from "./duress-flag.ts";
 import { PIN_OUTCOMES, pinTag, type BadgeSettings, type PinOutcome, type PinSettings } from "./factors.ts";
@@ -120,9 +119,8 @@ function assertCanEnrol(rt: EngineRuntime, record: CallRecord, subjectKey?: stri
   if (currentStep(record) !== null) throw new EngineError("precondition_failed", "a PIN is chosen outside a flow, not during one");
   if (record.state.phase !== "open") throw new EngineError("invalid_transition", `a PIN is chosen on an open call, not while ${record.state.phase}`);
   const grant = record.state.grant;
-  // The grant's level under today's attestation cap, as `authorize` reads it: a cap turned on since
-  // the grant was issued applies to it.
-  if (grant === null || capCallLevel(rt.policy, grant.level, record) < PIN_ENROLMENT_LEVEL || rt.clock.now().getTime() >= Date.parse(grant.expiresAt)) {
+  // The grant's level as `authorize` reads it: a cap turned on since it was issued applies to it.
+  if (grant === null || grantLevel(rt.policy, record, grant) < PIN_ENROLMENT_LEVEL || rt.clock.now().getTime() >= Date.parse(grant.expiresAt)) {
     throw new EngineError("scope_denied", `choosing a PIN needs a verification at level ${PIN_ENROLMENT_LEVEL} or above on this call`);
   }
   if (subjectKey !== undefined && (record.modules[BADGE] as unknown as BadgeSlice).subjectKey !== subjectKey) {

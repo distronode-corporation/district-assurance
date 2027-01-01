@@ -96,6 +96,19 @@ has a class (money, contact, access or none), from its name, a module's manifest
 `scopeClasses`, the strictest winning; a scope with no class is refused, so `refund.issue` or
 `transfer.funds` cannot slip under level 2. Level 2 and above also need a factor that is not
 knowledge (texted code, carrier identity match or photo ID), so keypad plus PIN is not level 2.
+**Amended (1.1.0):** that factor must be a step the caller takes on this call: a texted code, photo
+ID or a callback. A carrier identity match no longer stands for one. It compares two records about
+the number on file, the business's and the carrier's, and agrees whoever is on the line, so beside
+an answer the caller knows it says nothing more about them. It still counts at level 1, it may stand
+in a set beside one of the three, and it still decides whether a texted code can be trusted. The set
+also needs something about the caller beyond the number on file: what they know, or photo ID. A
+texted code, a callback and a carrier match are all about that number, and together they say no more
+about the caller, as a texted code and a callback without the match never did. One function answers
+both questions (`src/core/level-two.ts`), for a policy, a verification and a grant. There
+is no switch to keep the old rule: a floor a business can lower is not a floor. A saved config that
+counted on it is refused with every place named, since a helper that rewrote it would choose a new
+factor, and its adapters, for the host. A grant given under the old rule counts as level 1 as soon
+as the new version reads it.
 
 ## ADR-10. Hash-chained ledger and ES256 receipts over canonical JSON
 

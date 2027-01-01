@@ -17,7 +17,7 @@ export function recordedConfig(account: string): FlowConfig {
   config.flows["record-platform"] = {
     summary: "Verify to level 2, take a deposit by a Stripe test-mode link on the platform's account, sign a receipt.",
     steps: [
-      { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["payment.request"] },
+      { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["payment.request"] },
       { type: "paylink.request", amountMinor: 2500, currency: "cad", description: "Recorded deposit (platform, Stripe test mode)", amountSource: "price_list", mode: "platform" },
       { type: "trace.receipt" },
     ],
@@ -25,7 +25,7 @@ export function recordedConfig(account: string): FlowConfig {
   config.flows["record-connect"] = {
     summary: "Verify to level 2, take a deposit as a direct charge on the business's connected account, sign a receipt.",
     steps: [
-      { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["payment.request"] },
+      { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["payment.request"] },
       {
         type: "paylink.request",
         amountMinor: 3500,
@@ -41,7 +41,7 @@ export function recordedConfig(account: string): FlowConfig {
   config.flows["record-connect-link"] = {
     summary: "Verify to level 2, then a deposit link with cards and Link on the business's connected account.",
     steps: [
-      { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["payment.request"] },
+      { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["payment.request"] },
       {
         type: "paylink.request",
         amountMinor: 1500,

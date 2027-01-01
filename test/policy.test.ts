@@ -6,6 +6,8 @@ import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 
 import {
+  CALLER_STEP_FACTORS,
+  NON_KNOWLEDGE_FACTORS,
   capLevel,
   defaultVerificationPolicy,
   evaluateAssurance,
@@ -53,7 +55,7 @@ describe("validatePolicy", () => {
     assert.deepEqual(errors, [
       "level 4 is not 1, 2 or 3",
       "level 4 set [keypad_knowledge]: level 2 and above need two different factors",
-      "level 4 set [keypad_knowledge]: level 2 and above need a factor that is not something the caller knows (text_code, carrier_identity_match, photo_id, callback)",
+      "level 4 set [keypad_knowledge]: level 2 and above need a factor that is not something the caller knows (text_code, photo_id, callback)",
       "level 1 is defined twice",
       "level 1 has no factor sets",
       "level 2 has an empty factor set",
@@ -75,7 +77,7 @@ describe("validatePolicy", () => {
       "level 1 set [caller_id]: unknown factor caller_id",
       "level 2 set [keypad_knowledge, keypad_knowledge]: a factor is repeated",
       "level 2 set [keypad_knowledge, keypad_knowledge]: level 2 and above need two different factors",
-      "level 2 set [keypad_knowledge, keypad_knowledge]: level 2 and above need a factor that is not something the caller knows (text_code, carrier_identity_match, photo_id, callback)",
+      "level 2 set [keypad_knowledge, keypad_knowledge]: level 2 and above need a factor that is not something the caller knows (text_code, photo_id, callback)",
       "level 2 set [photo_id]: level 2 and above need two different factors",
       "level 3 set [keypad_knowledge, text_code]: level 3 needs photo_id",
     ]);
@@ -107,8 +109,54 @@ describe("validatePolicy", () => {
 describe("validatePolicy: the review's hostile cases", () => {
   it("refuses level 2 from two things the caller knows (keypad and PIN)", () => {
     assert.deepEqual(validatePolicy(policy({ levels: [{ level: 1, anyOf: [["keypad_knowledge"]] }, { level: 2, anyOf: [["keypad_knowledge", "pin"]] }] })), [
-      "level 2 set [keypad_knowledge, pin]: level 2 and above need a factor that is not something the caller knows (text_code, carrier_identity_match, photo_id, callback)",
+      "level 2 set [keypad_knowledge, pin]: level 2 and above need a factor that is not something the caller knows (text_code, photo_id, callback)",
     ]);
+  });
+
+  it("refuses level 2 and 3 from a carrier match without a step the caller takes, and names what may be added", () => {
+    const levels = (level: 1 | 2 | 3, ...anyOf: FactorKind[][]) => policy({ levels: [{ level, anyOf }] });
+    const sentence = (level: number, set: string) => `level ${level} set [${set}]: a carrier match does not replace a step the caller takes, so add one of text_code, photo_id, callback`;
+    assert.deepEqual(validatePolicyRaw(levels(2, ["keypad_knowledge", "carrier_identity_match"])), [
+      {
+        code: "policy.factor_set_caller_step",
+        params: { level: 2, factors: "keypad_knowledge, carrier_identity_match", accepted: "text_code, photo_id, callback" },
+        message: sentence(2, "keypad_knowledge, carrier_identity_match"),
+      },
+    ]);
+    // Each set is named, in whatever order it lists them and whatever knowledge stands beside the match.
+    assert.deepEqual(validatePolicy(levels(2, ["carrier_identity_match", "pin"], ["pin", "keypad_knowledge", "carrier_identity_match"])), [
+      sentence(2, "carrier_identity_match, pin"),
+      sentence(2, "pin, keypad_knowledge, carrier_identity_match"),
+    ]);
+    assert.deepEqual(validatePolicy(levels(2, ["badge_scan", "carrier_identity_match"]), ["badge_scan", "carrier_identity_match"]), [sentence(2, "badge_scan, carrier_identity_match")], "a plug-in is knowledge");
+    assert.deepEqual(validatePolicy(levels(3, ["keypad_knowledge", "carrier_identity_match"])), [sentence(3, "keypad_knowledge, carrier_identity_match"), "level 3 set [keypad_knowledge, carrier_identity_match]: level 3 needs photo_id"]);
+    for (const step of CALLER_STEP_FACTORS) {
+      assert.deepEqual(validatePolicy(levels(2, ["keypad_knowledge", "carrier_identity_match", step])), [], `${step} beside the match is level 2`);
+    }
+    assert.deepEqual(validatePolicy(levels(1, ["keypad_knowledge", "carrier_identity_match"], ["carrier_identity_match"])), [], "level 1 may count a carrier match");
+    assert.ok(NON_KNOWLEDGE_FACTORS.includes("carrier_identity_match"), "it is still not something the caller knows");
+  });
+
+  it("refuses level 2 and 3 from the number on file alone, a carrier match beside it or not, and names what may be added", () => {
+    const levels = (level: 1 | 2 | 3, ...anyOf: FactorKind[][]) => policy({ levels: [{ level, anyOf }] });
+    const accepted = "keypad_knowledge, spoken_knowledge, pin, photo_id";
+    const sentence = (level: number, set: string, add = accepted) => `level ${level} set [${set}]: these are all about the number on file, so add something the caller knows or photo ID (${add})`;
+    assert.deepEqual(validatePolicyRaw(levels(2, ["text_code", "carrier_identity_match"])), [
+      {
+        code: "policy.factor_set_knowledge_or_photo_id",
+        params: { level: 2, factors: "text_code, carrier_identity_match", accepted },
+        message: sentence(2, "text_code, carrier_identity_match"),
+      },
+    ]);
+    assert.deepEqual(validatePolicy(levels(2, ["carrier_identity_match", "callback"], ["callback", "text_code", "carrier_identity_match"])), [
+      sentence(2, "carrier_identity_match, callback"),
+      sentence(2, "callback, text_code, carrier_identity_match"),
+    ]);
+    assert.deepEqual(validatePolicy(levels(3, ["text_code", "carrier_identity_match"])), [sentence(3, "text_code, carrier_identity_match"), "level 3 set [text_code, carrier_identity_match]: level 3 needs photo_id"]);
+    // A plug-in is knowledge, so it is named among what may be added.
+    const known = ["text_code", "carrier_identity_match", "photo_id", "badge_scan"];
+    assert.deepEqual(validatePolicy(levels(2, ["text_code", "carrier_identity_match"], ["text_code", "carrier_identity_match", "badge_scan"]), known), [sentence(2, "text_code, carrier_identity_match", "badge_scan, photo_id")]);
+    assert.deepEqual(validatePolicy(levels(1, ["text_code", "carrier_identity_match"])), [], "level 1 may count it");
   });
 
   it("holds money scopes at level 2 whatever they are called, and refuses a scope with no class", () => {
@@ -156,7 +204,7 @@ describe("validatePolicy: the review's hostile cases", () => {
         "levels[0] must be { level, anyOf: [[factor, ...], ...] }",
         "levels[1] must be { level, anyOf: [[factor, ...], ...] }",
         "level 2 set [pin]: level 2 and above need two different factors",
-        "level 2 set [pin]: level 2 and above need a factor that is not something the caller knows (text_code, carrier_identity_match, photo_id, callback)",
+        "level 2 set [pin]: level 2 and above need a factor that is not something the caller knows (text_code, photo_id, callback)",
         "scope payment.request is money, and below its floor of level 2",
         "keypadFields must be a list of field names",
         "maxKeypadAttemptsPerCall must be an integer from 1 to 5",
@@ -255,7 +303,7 @@ describe("evaluateAssurance", () => {
 
   it("reaches the highest level whose factor set has passed", () => {
     assert.equal(evaluateAssurance(p, pass("keypad_knowledge"), null).level, 1);
-    assert.equal(evaluateAssurance(p, pass("keypad_knowledge", "carrier_identity_match"), null).level, 2);
+    assert.equal(evaluateAssurance(p, pass("keypad_knowledge", "carrier_identity_match"), clean).level, 1, "a carrier match does not count alone");
     assert.equal(evaluateAssurance(p, pass("keypad_knowledge", "text_code"), clean).level, 2);
     const strong = evaluateAssurance(p, pass("photo_id", "keypad_knowledge"), null);
     assert.deepEqual(strong, { level: 3, counted: ["keypad_knowledge", "photo_id"], discounted: [] });
@@ -280,6 +328,24 @@ describe("evaluateAssurance", () => {
     assert.deepEqual(both.discounted.map((d) => d.kind), ["text_code", "callback"]);
     assert.equal(both.level, 1);
     assert.equal(evaluateAssurance({ ...withCallback, trustTextCodeWithoutCarrierCheck: true }, pass("pin", "callback"), null).level, 2, "only when the policy opts in");
+  });
+
+  it("never reaches level 2 without a step the caller takes, also under a policy nobody validated", () => {
+    // The level 2 pair the default policy named up to 1.0.0, as a stored policy still may.
+    const saved = policy({ levels: p.levels.map((rule) => (rule.level === 2 ? { ...rule, anyOf: [["keypad_knowledge", "carrier_identity_match"], ...rule.anyOf] } : rule)) });
+    const pair = pass("keypad_knowledge", "carrier_identity_match");
+    assert.deepEqual(evaluateAssurance(saved, pair, clean), { level: 1, counted: ["carrier_identity_match", "keypad_knowledge"], discounted: [] });
+    assert.equal(evaluateAssurance(saved, [...pair, ...pass("text_code")], clean).level, 2, "the sets beside it still count");
+    assert.equal(evaluateAssurance({ ...saved, levels: [{ level: 3, anyOf: [["keypad_knowledge", "carrier_identity_match"]] }] }, pair, clean).level, 0, "nor level 3");
+    assert.equal(saved.levels[1]!.anyOf.length, 3, "the host's own policy is not changed");
+  });
+
+  it("never reaches level 2 from the number on file alone, also under a policy nobody validated", () => {
+    const saved = policy({ levels: p.levels.map((rule) => (rule.level === 2 ? { ...rule, anyOf: [["text_code", "carrier_identity_match"], ["callback", "carrier_identity_match"], ...rule.anyOf] } : rule)) });
+    for (const kind of ["text_code", "callback"]) {
+      assert.deepEqual(evaluateAssurance(saved, pass(kind, "carrier_identity_match"), clean), { level: 0, counted: ["carrier_identity_match", kind].sort(), discounted: [] });
+    }
+    assert.equal(evaluateAssurance(saved, pass("text_code", "carrier_identity_match", "keypad_knowledge"), clean).level, 2, "with something the caller knows it is");
   });
 
   it("ignores rule order", () => {

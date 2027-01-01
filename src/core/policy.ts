@@ -8,8 +8,11 @@
 // from them here, and a scope is allowed only when the level reaches the scope's minimum. Caller
 // ID is not a factor kind at all, so no policy can count it, and no factor plug-in may take a name
 // that means it (FORBIDDEN_FACTOR_KINDS).
+import { CALLER_STEP_FACTORS, NUMBER_POSSESSION_FACTORS, missingForLevelTwo, withoutRefusedSets } from "./level-two.ts";
 import { problem, type StructuredProblem } from "./module.ts";
 import { isDenseArray, isIntegerIn, isObject, isStringArray, unknownKeys } from "./shape.ts";
+
+export { CALLER_STEP_FACTORS, NUMBER_POSSESSION_FACTORS };
 
 export type AssuranceLevel = 0 | 1 | 2 | 3;
 
@@ -201,15 +204,11 @@ export const SCOPE_PREFIX_CLASSES: ReadonlyArray<readonly [prefix: string, cls: 
   ["intake.", "none"],
 ];
 
-/** Factors that are not something the caller knows. Level 2 and above need one of them. */
-export const NON_KNOWLEDGE_FACTORS: readonly string[] = ["text_code", "carrier_identity_match", "photo_id", "callback"];
-
 /**
- * Factors that prove possession of the number on file, and share its weaknesses (a SIM swap, a
- * port-out, call forwarding, someone else answering). Never a set on their own, and discounted by
- * the carrier rule (`textCodeTrusted`).
+ * Factors that are not something the caller knows. Level 2 and above need more than one of these:
+ * a step the caller takes (`CALLER_STEP_FACTORS`), and something they know or photo ID.
  */
-export const NUMBER_POSSESSION_FACTORS: readonly string[] = ["text_code", "callback"];
+export const NON_KNOWLEDGE_FACTORS: readonly string[] = ["text_code", "carrier_identity_match", "photo_id", "callback"];
 
 /** A destination prefix in `textCodeCountryCodes`: digits that start with an assigned country code. */
 const COUNTRY_CODE = /^[1-9][0-9]{0,5}$/;
@@ -255,14 +254,13 @@ export const MAX_KEYPAD_ATTEMPTS = 5;
 /** A conservative starting policy. Contact and payout changes need the photo ID tier. */
 export function defaultVerificationPolicy(): VerificationPolicy {
   return {
-    version: "default-1",
+    version: "default-2",
     levels: [
       { level: 1, anyOf: [["keypad_knowledge"]] },
       {
         level: 2,
         anyOf: [
           ["keypad_knowledge", "text_code"],
-          ["keypad_knowledge", "carrier_identity_match"],
           ["pin", "text_code"],
         ],
       },
@@ -407,10 +405,21 @@ function checkFactorSet(level: number, set: string[], knownFactors: readonly str
   }
   if (new Set(set).size !== set.length) errors.push(problem("policy.factor_set_duplicate", `${label}: a factor is repeated`, at));
   if (level >= 2 && new Set(set).size < 2) errors.push(problem("policy.factor_set_two", `${label}: level 2 and above need two different factors`, at));
-  if (level >= 2 && !set.some((kind) => NON_KNOWLEDGE_FACTORS.includes(kind))) {
-    errors.push(problem("policy.factor_set_non_knowledge", `${label}: level 2 and above need a factor that is not something the caller knows (${NON_KNOWLEDGE_FACTORS.join(", ")})`, at));
+  const onlyPossession = set.every((kind) => NUMBER_POSSESSION_FACTORS.includes(kind));
+  const missing = level >= 2 ? missingForLevelTwo(set) : null;
+  if (missing === "caller_step") {
+    const accepted = CALLER_STEP_FACTORS.join(", ");
+    if (set.some((kind) => NON_KNOWLEDGE_FACTORS.includes(kind))) {
+      errors.push(problem("policy.factor_set_caller_step", `${label}: a carrier match does not replace a step the caller takes, so add one of ${accepted}`, { ...at, accepted }));
+    } else {
+      errors.push(problem("policy.factor_set_non_knowledge", `${label}: level 2 and above need a factor that is not something the caller knows (${accepted})`, at));
+    }
   }
-  if (set.every((kind) => NUMBER_POSSESSION_FACTORS.includes(kind))) {
+  if (missing === "knowledge_or_photo_id" && !onlyPossession) {
+    const accepted = [...knownFactors.filter((kind) => !NON_KNOWLEDGE_FACTORS.includes(kind)), "photo_id"].join(", ");
+    errors.push(problem("policy.factor_set_knowledge_or_photo_id", `${label}: these are all about the number on file, so add something the caller knows or photo ID (${accepted})`, { ...at, accepted }));
+  }
+  if (onlyPossession) {
     errors.push(problem("policy.factor_set_number_possession", `${label}: possession of the number on file (${NUMBER_POSSESSION_FACTORS.join(", ")}) is never a factor on its own`, at));
   }
   // A spoken answer counts on its own only at level 1: above it, the rules before this one need a
@@ -575,7 +584,11 @@ export interface AssuranceResult {
   discounted: Array<{ kind: FactorKind; reason: "carrier_signal" }>;
 }
 
-/** The level a set of recorded factors reaches under a policy. */
+/**
+ * The level a set of recorded factors reaches under a policy. A set without a step the caller
+ * takes, or with nothing beyond the number on file, never reaches level 2 or above, also under a
+ * policy nobody validated.
+ */
 export function evaluateAssurance(
   policy: VerificationPolicy,
   factors: readonly FactorResult[],
@@ -591,7 +604,7 @@ export function evaluateAssurance(
     }
   }
   let level: AssuranceLevel = 0;
-  for (const rule of policy.levels) {
+  for (const rule of withoutRefusedSets(policy).levels) {
     if (rule.level > level && rule.anyOf.some((set) => set.every((kind) => passed.has(kind)))) level = rule.level;
   }
   return { level, counted: [...passed].sort(), discounted };

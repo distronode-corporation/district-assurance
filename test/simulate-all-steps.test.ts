@@ -30,16 +30,15 @@ const verify = (level: number, factors: string[], scopes: string[]) => ({ type: 
 function config(): FlowConfig {
   return testConfig((c) => {
     c.revision = "sim-all";
-    (c.modules.badge!.settings as { factors: string[] }).factors.push("text_code", "callback", "spoken_knowledge");
+    (c.modules.badge!.settings as { factors: string[] }).factors.push("callback", "spoken_knowledge");
     c.modules.gate = { settings: { targets: [{ id: "front-door", controller: "lobby", ref: "door-1" }] } };
     c.modules["step-up"] = { settings: { issuer: "https://verify.example.test", sites: [{ id: "portal", audience: "https://portal.example.test" }] } };
-    c.policy.textCodeCountryCodes = ["1"];
     c.policy.spoken = { fields: { postal_code: "ca_postal_code" }, maxAttemptsPerCall: 2 };
     c.policy.levels[0]!.anyOf.push(["spoken_knowledge"]);
     c.policy.levels[1]!.anyOf.push(["pin", "callback"]);
     c.policy.scopes["entry.open"] = 2;
     c.policy.scopes["entry.sign_in"] = 2;
-    const two = ["keypad_knowledge", "carrier_identity_match"];
+    const two = ["keypad_knowledge", "carrier_identity_match", "text_code"];
     c.flows = {
       everything: {
         steps: [

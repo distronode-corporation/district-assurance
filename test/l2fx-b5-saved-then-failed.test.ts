@@ -16,7 +16,7 @@ import { ACCOUNT, setup, testConfig } from "./helpers.ts";
 const LONG_AGO = "2000-01-01T00:00:00.000Z";
 const limited = (): FlowConfig =>
   testConfig((c) => {
-    c.flows = { pay: { steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["payment.request"] }] } };
+    c.flows = { pay: { steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["payment.request"] }] } };
   });
 const subjectStarts = async (t: TestEngine) =>
   (await t.counters.get({ workspaceId: "ws_test", factor: FLOW_START, scope: "subject", key: subjectKeyFor(TEST_KNOWLEDGE_KEY, ACCOUNT) }, LONG_AGO)).length;

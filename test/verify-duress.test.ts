@@ -15,7 +15,7 @@ import { hmacSha256Hex } from "../src/core/hash.ts";
 import { subjectKeyFor } from "../src/verify/knowledge.ts";
 import { readPinTag } from "../src/verify/pin.ts";
 import { FakeDuressNotifier, TEST_KNOWLEDGE_KEY, createTestEngine, testSubject, type TestEngine } from "../src/testing/index.ts";
-import { ACCOUNT, DOB, PHONE_ON_FILE, PIN, pinOnFile, rejects, setup, testConfig, waitOut, messages } from "./helpers.ts";
+import { ACCOUNT, DOB, passTextCode, PHONE_ON_FILE, PIN, pinOnFile, rejects, setup, testConfig, waitOut, messages } from "./helpers.ts";
 
 const OWNER = subjectKeyFor(TEST_KNOWLEDGE_KEY, ACCOUNT);
 const DURESS = "7391";
@@ -26,11 +26,10 @@ const hmacUnderTestKey = (data: string) => hmacSha256Hex(TEST_KNOWLEDGE_KEY, dat
 type Badge = { factors: string[]; pin: PinSettings };
 const badgeSettings = (c: FlowConfig) => c.modules.badge!.settings as unknown as Badge;
 
-/** A PIN alone reaches level 1, a PIN and the carrier level 2; `owner.command` is a business scope at level 1. */
+/** A PIN alone reaches level 1, a PIN and a texted code level 2; `owner.command` is a business scope at level 1. */
 function duressConfig(patch: (c: FlowConfig) => void = () => undefined): FlowConfig {
   return testConfig((c) => {
     c.policy.levels[0]!.anyOf.push(["pin"]);
-    c.policy.levels[1]!.anyOf.push(["pin", "carrier_identity_match"]);
     c.policy.scopes["owner.command"] = 1;
     c.policy.scopeClasses = { "owner.command": "none" };
     badgeSettings(c).pin.duress = { refuseScopes: ["owner.command"] };
@@ -46,12 +45,13 @@ async function duressSetup(patch?: (c: FlowConfig) => void, notifier = new FakeD
   return { ...t, notifier };
 }
 
-/** One call: a PIN, the carrier, a level 2 grant, then the end and its receipt. */
+/** One call: a PIN, the carrier, a texted code, a level 2 grant, then the end and its receipt. */
 async function pinCall(t: TestEngine, pin: string) {
   const { callId } = await t.engine.startCall();
   await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
   const answer = await t.engine.submitPin(callId, pin);
   await t.engine.checkCarrier(callId);
+  await passTextCode(t, callId);
   const verification = await t.engine.finishVerification(callId);
   const state = await t.engine.state(callId);
   const scopes: Record<string, boolean> = {};
@@ -161,6 +161,7 @@ describe("Duress PIN: what the caller sees", () => {
     await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
     assert.equal((await t.engine.submitPin(callId, PIN)).matched, true);
     await t.engine.checkCarrier(callId);
+    await passTextCode(t, callId);
     assert.equal((await t.engine.finishVerification(callId)).level, 2);
     assert.equal(await t.engine.authorize(callId, "payment.request"), false, "the normal PIN does not undo a duress entry on the same call");
   });
@@ -519,6 +520,7 @@ describe("Duress PIN: enrolment by the business", () => {
     await t.engine.beginVerification(callId, { accountNumber: account });
     await t.engine.submitKeypad(callId, { dob: DOB });
     await t.engine.checkCarrier(callId);
+    await passTextCode(t, callId);
     assert.equal((await t.engine.finishVerification(callId)).level, 2);
     assert.deepEqual(await t.engine.enrolPin(callId, { pin: DURESS, confirm: DURESS }), { enrolled: false, reason: "weak" });
     assert.deepEqual(await t.engine.enrolPin(callId, { pin: "5038", confirm: "5038" }), { enrolled: true });
@@ -591,6 +593,7 @@ describe("Duress PIN: races and broken subjects (iMac hostile pass, #124)", () =
     await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
     await t.engine.submitKeypad(callId, { dob: DOB });
     await t.engine.checkCarrier(callId);
+    await passTextCode(t, callId);
     assert.equal((await t.engine.finishVerification(callId)).level, 2);
     const release = holdNextRead(t);
     const enrolDuress = t.engine.enrolDuressPin(OWNER, X);

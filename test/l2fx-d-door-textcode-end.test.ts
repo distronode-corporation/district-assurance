@@ -11,7 +11,7 @@ import { describe, it } from "node:test";
 import type { AccessController, UnlockResult } from "../src/core/adapters.ts";
 import type { FlowConfig } from "../src/core/config.ts";
 import { FakeAccessController, MemoryCodeStore, createTestEngine, generateTestSigner, testSubject, TEST_KNOWLEDGE_KEY, type TestEngine } from "../src/testing/index.ts";
-import { ACCOUNT, DOB, PHONE_ON_FILE, rejects, testConfig } from "./helpers.ts";
+import { ACCOUNT, DOB, passTextCode, PHONE_ON_FILE, rejects, testConfig } from "./helpers.ts";
 
 const config = (): FlowConfig =>
   testConfig((c) => {
@@ -51,6 +51,7 @@ async function bothInFlight(w: ReturnType<typeof world>): Promise<{ callId: stri
   await settle();
   assert.equal(w.texts.length, 1, "the code is with the SMS adapter");
   await t.engine.checkCarrier(callId);
+  await passTextCode(t, callId);
   assert.equal((await t.engine.finishVerification(callId)).level, 2);
   const grant = t.engine.grantAccess(callId, { target: "front-door" });
   await settle();

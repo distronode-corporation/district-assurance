@@ -12,7 +12,7 @@ import type { CallRecord } from "../src/core/runtime.ts";
 import type { BadgeSlice } from "../src/verify/badge.ts";
 import { subjectKeyFor } from "../src/verify/knowledge.ts";
 import { TEST_KNOWLEDGE_KEY, testSubject, type TestEngine } from "../src/testing/index.ts";
-import { ACCOUNT, DOB, PHONE_ON_FILE, rejects, setup } from "./helpers.ts";
+import { ACCOUNT, DOB, passTextCode, PHONE_ON_FILE, rejects, setup } from "./helpers.ts";
 
 const NEW_ACCOUNT = "20481937";
 const NEW_PHONE = "+15555550142";
@@ -31,6 +31,7 @@ async function verify(t: TestEngine, callId: string, accountNumber: string): Pro
   await t.engine.beginVerification(callId, { accountNumber });
   await t.engine.submitKeypad(callId, { dob: DOB });
   await t.engine.checkCarrier(callId);
+  await passTextCode(t, callId);
   assert.equal((await t.engine.finishVerification(callId)).level, 2);
 }
 

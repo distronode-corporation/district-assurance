@@ -48,6 +48,7 @@ engine, its inputs or its answers; it hears fixed lines the host speaks on the e
 | `src/core/session.ts` | `SessionState`, the events, `reduce` (pure) |
 | `src/core/forwarding.ts` | `forwardingFor(state)`: the single place a host asks what it may forward (transcript, audio to speech-to-text, audio to the model, listen-in) |
 | `src/core/policy.ts` | factor kinds, levels, `validatePolicy`, `evaluateAssurance`, scope floors |
+| `src/core/level-two.ts` | what level 2 and above need of a factor set (internal: the policy, the config and the grant all ask it) |
 | `src/core/redaction.ts` | `Redactor`, Luhn, card numbers in any script's digits and in English, French and Spanish number words, the SIN, health card and bank account redactors, `composeRedactors` |
 | `src/core/live-detector.ts` | `LiveCardNumberDetector`: tells the host to interrupt once a run of digits is read |
 | `src/core/keypad.ts` | `KeypadCollector`: a buffer for keypad tones that never shows a digit |

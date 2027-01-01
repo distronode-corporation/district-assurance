@@ -13,7 +13,7 @@ import type { AssuranceModule, FlowStep } from "../src/core/module.ts";
 import { MemorySessionStore } from "../src/core/session-store.ts";
 import { ACCOUNT, setup, testConfig } from "./helpers.ts";
 
-const verify2 = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["payment.request"] };
+const verify2 = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["payment.request"] };
 const cfg = (patch: (c: FlowConfig) => void = () => undefined): FlowConfig =>
   testConfig((c) => {
     c.flows = { pay: { steps: [verify2] } };

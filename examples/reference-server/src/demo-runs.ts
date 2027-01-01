@@ -65,6 +65,12 @@ export interface StartedRun extends RunView {
 /** The longest run key a request may send; longer is refused unread. */
 const MAX_RUN_KEY_LENGTH = 64;
 
+/** The default `maxCalls`: calls started before the process has to be restarted. */
+export const MAX_CALLS = 5_000;
+
+/** The default `maxLedger`: ledger entries, more than `MAX_CALLS` calls of the longest script write. */
+export const MAX_LEDGER = 200_000;
+
 export type RunAnswer = { ok: true; view: RunView } | { ok: false; status: 404 | 409 | 429; error: "not_found" | "busy" | "done" | "demo_full" };
 
 interface Run {
@@ -91,6 +97,7 @@ export class DemoRuns {
   readonly #maxPerVisitor: number;
   readonly #maxCallsPerVisitor: number;
   readonly #maxCalls: number;
+  readonly #maxLedger: number;
   readonly #scripts: Scripts;
   readonly #runs = new Map<string, Run>();
   /** Calls started since the process began, by visitor; a visitor is in it only with a call counted in `#calls`. */
@@ -105,10 +112,13 @@ export class DemoRuns {
    * Keeps the newest `maxRuns` runs (default 20), and each visitor's newest `maxPerVisitor` (default
    * 3); an older run answers 404. Starts at most `maxCallsPerVisitor` calls for one visitor (default
    * 500) and `maxCalls` in all (default 5,000) until the process restarts; the first step of a run
-   * beyond that answers 429. `scripts` defaults to the demo's four flows.
+   * beyond that answers 429. So it does once the ledger holds `maxLedger` entries (default 200,000,
+   * which a ledger that started empty does not reach before `maxCalls`): a ledger in `STORE_DIR`
+   * outlives the process and its counts, and the first view after a start reads all of it.
+   * `scripts` defaults to the demo's four flows.
    */
-  constructor(world: DemoWorld, maxRuns = 20, scripts: Scripts = SCRIPTS, maxPerVisitor = 3, maxCallsPerVisitor = 500, maxCalls = 5000) {
-    for (const [name, value] of Object.entries({ maxPerVisitor, maxCallsPerVisitor, maxCalls })) {
+  constructor(world: DemoWorld, maxRuns = 20, scripts: Scripts = SCRIPTS, maxPerVisitor = 3, maxCallsPerVisitor = 500, maxCalls = MAX_CALLS, maxLedger = MAX_LEDGER) {
+    for (const [name, value] of Object.entries({ maxPerVisitor, maxCallsPerVisitor, maxCalls, maxLedger })) {
       if (!Number.isSafeInteger(value) || value < 1) throw new RangeError(`${name} must be a whole number from 1`);
     }
     this.#world = world;
@@ -117,6 +127,7 @@ export class DemoRuns {
     this.#maxPerVisitor = maxPerVisitor;
     this.#maxCallsPerVisitor = maxCallsPerVisitor;
     this.#maxCalls = maxCalls;
+    this.#maxLedger = maxLedger;
   }
 
   /** Whether `flow` is one of these runs' scripts. */
@@ -177,11 +188,16 @@ export class DemoRuns {
     const steps = this.#scripts[run.flow]!;
     const index = run.results.length;
     if (run.failed || index >= steps.length) return { ok: false, status: 409, error: "done" };
-    // Every script's first step starts its call.
-    if (index === 0 && !this.#countCall(run.visitor)) return { ok: false, status: 429, error: "demo_full" };
     run.busy = true;
     try {
-      return { ok: true, view: await this.#inTurn(run, () => this.#runStep(run, index)) };
+      // In its turn from the start: a view asked for while the ledger is asked comes after the step too.
+      return await this.#inTurn<RunAnswer>(run, async () => {
+        // Every script's first step starts its call.
+        if (index === 0 && ((await this.#world.ledger.head()).seq >= this.#maxLedger || !this.#countCall(run.visitor))) {
+          return { ok: false, status: 429, error: "demo_full" };
+        }
+        return { ok: true, view: await this.#runStep(run, index) };
+      });
     } finally {
       run.busy = false;
     }

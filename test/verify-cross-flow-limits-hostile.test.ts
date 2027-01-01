@@ -16,7 +16,7 @@ const LONG_AGO = "2000-01-01T00:00:00.000Z";
 const CALLING = "+15555550142";
 const NUMBER = numberKeyFor(TEST_KNOWLEDGE_KEY, CALLING);
 const startCounter = (key: string, workspaceId = "ws_test"): AttemptCounterKey => ({ workspaceId, factor: FLOW_START, scope: "number", key });
-const verify2 = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["payment.request"] };
+const verify2 = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["payment.request"] };
 
 function cfg(patch: (c: FlowConfig) => void = () => undefined): FlowConfig {
   return testConfig((c) => {

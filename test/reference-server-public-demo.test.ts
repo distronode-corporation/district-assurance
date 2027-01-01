@@ -11,7 +11,7 @@ import type { AddressInfo } from "node:net";
 import { describe, it, type TestContext } from "node:test";
 
 import { createReferenceServer } from "../examples/reference-server/src/app.ts";
-import { DemoRuns, type RunView, type StartedRun } from "../examples/reference-server/src/demo-runs.ts";
+import { DemoRuns, MAX_CALLS, MAX_LEDGER, type RunView, type StartedRun } from "../examples/reference-server/src/demo-runs.ts";
 import { SCRIPTS, createDemoWorld, demoWebhookSecret } from "../examples/reference-server/src/script.ts";
 import { createUi, type Ui } from "../examples/reference-server/src/ui.ts";
 import { signStripePayload, type AuditEntry } from "../src/index.ts";
@@ -167,6 +167,55 @@ describe("the demo UI's runs (#205)", () => {
       assert.deepEqual((await firstStep("198.51.100.3")).answer, full, "until all visitors together have had 3");
       assert.equal((await runs.step(other.run.runId, other.run.runKey)).ok, true, "a call that was started goes on");
     } finally {
+      await world.close();
+    }
+  });
+
+  it("starts no call once the ledger, which a restart may have kept, is full", async () => {
+    const world = createDemoWorld();
+    try {
+      // Each `DemoRuns` is a server started on the same ledger, with its counts at 0.
+      const firstStep = async (maxLedger: number) => {
+        const runs = new DemoRuns(world, 20, SCRIPTS, 3, 500, 5000, maxLedger);
+        const run = await runs.start("entry", "198.51.100.1");
+        return { runs, run, answer: await runs.step(run.runId, run.runKey) };
+      };
+      assert.equal((await firstStep(1)).answer.ok, true);
+      const { seq } = await world.ledger.head();
+      const { runs, run, answer } = await firstStep(seq);
+      assert.deepEqual(answer, { ok: false, status: 429, error: "demo_full" });
+      assert.equal((await world.ledger.head()).seq, seq, "nothing was written");
+      const view = await runs.view(run.runId, run.runKey);
+      assert.ok(view.ok);
+      assert.deepEqual([view.view.next, view.view.done, view.view.callId], [0, false, null], "and the run is as it was");
+      assert.equal((await firstStep(seq + 1)).answer.ok, true);
+    } finally {
+      await world.close();
+    }
+  });
+
+  it("has room in the ledger for every call it starts before a restart, of the longest script", async (ctx) => {
+    const world = createDemoWorld();
+    const runs = new DemoRuns(world);
+    const server = createReferenceServer({ engine: world.engine, clock: world.t.clock, stripeSecrets: world.stripeSecrets, receiptLinks: world.receiptLinks, ui: runs });
+    try {
+      await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+      world.base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const wrote: Record<string, number> = {};
+      for (const [flow, steps] of Object.entries(SCRIPTS)) {
+        const before = (await world.ledger.head()).seq;
+        const run = await runs.start(flow, "198.51.100.1");
+        for (let i = 0; i < steps.length; i++) {
+          const answer = await runs.step(run.runId, run.runKey);
+          assert.ok(answer.ok && answer.view.results[i]!.ok, `${flow} ${i}: ${JSON.stringify(answer)}`);
+        }
+        wrote[flow] = (await world.ledger.head()).seq - before;
+      }
+      // Printed too, so that a script that grows is seen before it is over the limit.
+      ctx.diagnostic(`ledger entries per call: ${JSON.stringify(wrote)}`);
+      assert.ok(Math.max(...Object.values(wrote)) * MAX_CALLS < MAX_LEDGER, JSON.stringify(wrote));
+    } finally {
+      await new Promise<void>((done) => server.close(() => done()));
       await world.close();
     }
   });
@@ -331,6 +380,7 @@ describe("the demo UI's runs (#205)", () => {
       assert.throws(() => new DemoRuns(world, 20, SCRIPTS, cap), /maxPerVisitor must be a whole number from 1/, String(cap));
       assert.throws(() => new DemoRuns(world, 20, SCRIPTS, 3, cap), /maxCallsPerVisitor must be a whole number from 1/, String(cap));
       assert.throws(() => new DemoRuns(world, 20, SCRIPTS, 3, 500, cap), /maxCalls must be a whole number from 1/, String(cap));
+      assert.throws(() => new DemoRuns(world, 20, SCRIPTS, 3, 500, 5000, cap), /maxLedger must be a whole number from 1/, String(cap));
     }
   });
 

@@ -11,7 +11,7 @@ import type { MessagePurpose } from "../src/core/adapters.ts";
 import type { FlowConfig } from "../src/core/config.ts";
 import type { AssuranceModule } from "../src/core/module.ts";
 import { TEST_KNOWLEDGE_KEY, testSubject, type TestEngine } from "../src/testing/index.ts";
-import { ACCOUNT, confirmAmount, DOB, PHONE_ON_FILE, rejects, setup, testConfig, wording } from "./helpers.ts";
+import { ACCOUNT, confirmAmount, DOB, passTextCode, PHONE_ON_FILE, rejects, setup, testConfig, wording } from "./helpers.ts";
 
 const NEW_PHONE = "+15555550199";
 const BUSINESS = "Maple Property Management";
@@ -22,7 +22,7 @@ const OTHER_DOB = "19700101";
 const OTHER_PHONE = "+15555550142";
 const consentWording = { purpose: "receipt_texts", version: "1", text: { en: "May we text you a receipt?", fr: "Pouvons-nous vous texter un reçu?" } };
 const pay = { type: "paylink.request", amountMinor: 15000, currency: "cad", description: "Deposit", amountSource: "price_list" } as const;
-const verify = (scopes: string[]) => ({ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes });
+const verify = (scopes: string[]) => ({ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes });
 const consent = { type: "trace.consent", purpose: "receipt_texts", require: "answer" } as const;
 const textedReceipt = { type: "trace.receipt", textLink: { consent: "receipt_texts" } } as const;
 
@@ -89,6 +89,7 @@ async function verified(t: TestEngine, flow: string, locale: "en" | "fr" = "en")
   await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
   await t.engine.submitKeypad(callId, { dob: DOB });
   await t.engine.checkCarrier(callId);
+  await passTextCode(t, callId);
   assert.equal((await t.engine.finishVerification(callId)).level, 2);
   return callId;
 }
@@ -159,6 +160,7 @@ describe("#112 hostile: sweepAlerts", () => {
     await other.engine.beginVerification(callId, { accountNumber: ACCOUNT });
     await other.engine.submitKeypad(callId, { dob: DOB });
     await other.engine.checkCarrier(callId);
+    await passTextCode(other, callId);
     await other.engine.finishVerification(callId);
     await other.engine.updateModule(callId, "acme", (s) => ({ done: (s as { done: number }).done + 1 }));
     const mine = await verified(t, "change-only");

@@ -22,7 +22,7 @@ describe("a taint during an open verification", () => {
     assert.deepEqual([state.level, state.grant], [0, null]);
     assert.equal(await t.engine.authorize(callId, "intake.file"), false);
     const finished = (await t.ledger.list()).filter((e) => e.event === "verification.finished").at(-1)!;
-    assert.deepEqual(finished.detail, { level: 0, methods: [], discounted: [], capped: false, policyVersion: "default-1", configRevision: "default", voidedByTaint: true });
+    assert.deepEqual(finished.detail, { level: 0, methods: [], discounted: [], capped: false, policyVersion: "default-2", configRevision: "default", voidedByTaint: true });
   });
 
   it("T2 a factor matched after the taint, in the same verification, does not count either", async () => {
@@ -64,7 +64,7 @@ describe("a taint during an open verification", () => {
   it("T5 in a flow, the badge.verify step fails: it finished below its level", async () => {
     const t = setup({
       config: testConfig((c) => {
-        c.flows = { deposit: { steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["intake.file"] }] } };
+        c.flows = { deposit: { steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["intake.file"] }] } };
       }),
     });
     t.carrier.set(PHONE_ON_FILE, { identityMatch: "match" });

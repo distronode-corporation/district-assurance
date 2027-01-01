@@ -14,7 +14,7 @@ import { after, before, describe, it } from "node:test";
 import type { SignedAccessGrant } from "../src/gate/access.ts";
 import { SEAM_HOSTS, seamAccessController, type SeamAccessControllerOptions } from "../src/gate/seam.ts";
 import { FixedClock, generateTestSigner } from "../src/testing/index.ts";
-import { ACCOUNT, DOB, PHONE_ON_FILE, setup, testConfig } from "./helpers.ts";
+import { ACCOUNT, DOB, passTextCode, PHONE_ON_FILE, setup, testConfig } from "./helpers.ts";
 
 /** Not a secret: a made-up key in Seam's format. */
 const API_KEY = "seam_test_notASecret_0000";
@@ -410,6 +410,7 @@ describe("seamAccessController", () => {
     await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
     await t.engine.submitKeypad(callId, { dob: DOB });
     await t.engine.checkCarrier(callId);
+    await passTextCode(t, callId);
     assert.equal((await t.engine.finishVerification(callId)).level, 2);
 
     assert.deepEqual(await t.engine.grantAccess(callId, { target: "front-door" }), { grantId: "acc_1", status: "delivered", confirmed: true });

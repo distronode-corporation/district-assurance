@@ -13,7 +13,7 @@ import type { PinSettings } from "../src/verify/factors.ts";
 import { duressClearedSubject, hiddenCounterKey } from "../src/verify/duress-flag.ts";
 import { subjectKeyFor } from "../src/verify/knowledge.ts";
 import { FakeDuressNotifier, FakeNotifier, TEST_KNOWLEDGE_KEY, testSubject, type TestEngine } from "../src/testing/index.ts";
-import { ACCOUNT, DOB, PHONE_ON_FILE, PIN, rejects, setup, testConfig } from "./helpers.ts";
+import { ACCOUNT, DOB, passTextCode, PHONE_ON_FILE, PIN, rejects, setup, testConfig } from "./helpers.ts";
 
 const OWNER = subjectKeyFor(TEST_KNOWLEDGE_KEY, ACCOUNT);
 const DURESS = "7391";
@@ -22,7 +22,6 @@ const badge = (c: FlowConfig) => c.modules.badge!.settings as unknown as { pin: 
 const cfg = () =>
   testConfig((c) => {
     c.policy.levels[0]!.anyOf.push(["pin"]);
-    c.policy.levels[1]!.anyOf.push(["pin", "carrier_identity_match"]);
     badge(c).pin.duress = { refuseScopes: [] };
   });
 const WRONG = ["1357", "2468", "3579", "4680", "5791", "6802", "7913", "8024", "9135", "0246", "1470", "2581", "3692", "4703", "5814", "6925", "8147", "9258", "0369", "1593"];
@@ -51,6 +50,7 @@ async function call(t: TestEngine): Promise<string> {
 async function asDuress(t: TestEngine, n: FakeDuressNotifier, callId: string): Promise<{ alerted: boolean; refused: boolean }> {
   const before = n.told.length;
   await t.engine.checkCarrier(callId);
+  await passTextCode(t, callId);
   assert.equal((await t.engine.finishVerification(callId)).level, 2);
   await tick();
   return { alerted: n.told.length > before && (await duressOf(t, callId)) !== undefined, refused: !(await t.engine.authorize(callId, "payment.request")) };

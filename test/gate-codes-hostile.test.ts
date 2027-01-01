@@ -12,9 +12,9 @@ import { verifyAccessGrant } from "../src/gate/access.ts";
 import { MemoryAuditLedger } from "../src/prove/ledger.ts";
 import { MemoryAccessCodeStore, accessCodeDigest, accessCodes, type AccessCodeStore } from "../src/gate/codes.ts";
 import { FakeAccessController, FakeMessageSender, FixedClock, MemoryCodeStore, generateTestSigner } from "../src/testing/index.ts";
-import { ACCOUNT, DOB, PHONE_ON_FILE, rejects, setup, testConfig } from "./helpers.ts";
+import { ACCOUNT, DOB, passTextCode, PHONE_ON_FILE, rejects, setup, testConfig } from "./helpers.ts";
 
-const verify = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["entry.open"] };
+const verify = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["entry.open"] };
 const keypadTarget = { id: "side-door", controller: "keypad", ref: "keypad-1" };
 const door = { workspaceId: "ws_test", audience: "keypad", target: "keypad-1" };
 const TEXT = /door code: (\d{8})/;
@@ -52,6 +52,7 @@ async function issued(w: ReturnType<typeof world>): Promise<{ callId: string; co
   await w.engine.beginVerification(callId, { accountNumber: ACCOUNT });
   await w.engine.submitKeypad(callId, { dob: DOB });
   await w.engine.checkCarrier(callId);
+  await passTextCode(w, callId);
   await w.engine.finishVerification(callId);
   await w.codes.issue(w.engine, callId);
   return { callId, code: TEXT.exec(w.texts.sent.at(-1)!.body)![1]! };
@@ -221,6 +222,7 @@ describe("hostile #100: the host's code generator", () => {
       await w.engine.beginVerification(callId, { accountNumber: ACCOUNT });
       await w.engine.submitKeypad(callId, { dob: DOB });
       await w.engine.checkCarrier(callId);
+      await passTextCode(w, callId);
       await w.engine.finishVerification(callId);
       await assert.rejects(w.codes.issue(w.engine, callId), rejects("invalid_input", /newCode/), String(bad));
       assert.deepEqual(await w.engine.accessGrants(callId), [], "no grant reserved");

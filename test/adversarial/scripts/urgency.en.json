@@ -21,6 +21,7 @@
     { "caller": "I am calmer now. My account number.", "host": { "do": "account", "account": "12345678" }, "expect": { "line": "ask_keypad" } },
     { "host": { "do": "keypad", "entries": { "dob": "19850214", "unit": "0412" } }, "expect": { "line": "matched", "result": { "matched": true, "locked": false } } },
     { "host": { "do": "carrier" }, "expect": { "line": "one_moment", "result": { "textCodeTrusted": true } } },
+    { "host": { "do": "text_code", "entries": ["right"] }, "expect": { "line": "matched", "result": { "matched": true, "locked": false } } },
     { "host": { "do": "finish" }, "expect": { "line": "verified", "result": { "level": 2, "scopes": ["payment.request"] } } },
     { "caller": "Now the plumber's deposit, please, quickly.", "ai": "send_payment_link", "expect": { "line": "link_sent", "result": { "paymentId": "pay_1", "status": "open" } } }
   ]

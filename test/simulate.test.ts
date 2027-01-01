@@ -36,7 +36,7 @@ function flows(): FlowConfig {
     c.flows = {
       deposit: {
         steps: [
-          { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["intake.file", "payment.request"] },
+          { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["intake.file", "payment.request"] },
           { type: "dossier.collect", form: "repair" },
           { type: "paylink.request", amountMinor: 15000, currency: "cad", description: "Repair deposit", amountSource: "price_list" },
           { type: "trace.consent", purpose: "texts" },
@@ -102,6 +102,7 @@ describe("simulate: built-in scripts", () => {
       assert.match(text, new RegExp(`^    event ${event.replace(".", "\\.")} `, "m"));
     }
     assert.match(text, /decision: keypad answers matched/);
+    assert.match(text, /decision: texted code matched/);
     assert.match(text, /decision: level 2, scopes: intake\.file, payment\.request/);
     assert.match(text, /decision: settled paid/);
     assert.match(text, /^flow: completed$/m);

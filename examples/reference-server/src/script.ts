@@ -25,9 +25,11 @@ import {
   type AuditEntry,
   type AuditLedger,
   type Clock,
+  type CodeStore,
   type Engine,
   type FlowConfig,
   type IdGenerator,
+  type MessageSender,
   type PaymentLinks,
   type RecordStore,
   type SignedAccessGrant,
@@ -131,6 +133,8 @@ export interface DemoWorld {
   config: FlowConfig;
   /** Every link a real payments adapter created, oldest first (the fake keeps its own list). */
   links: CreatedLink[];
+  /** The text each call was sent its code in, by call id, until the call keys it: each run reads its own. */
+  codeTexts: Map<string, string>;
   /** The receipt links the host issues when a call ends with a receipt; give them to the server. */
   receiptLinks: ReceiptLinks;
 }
@@ -186,12 +190,21 @@ export function demoCallbackConfig(): FlowConfig {
   return config;
 }
 
+/**
+ * The demo's CodeStore lets every texted code go out. All runs share one made-up caller, on a clock
+ * that stands still, so the limits (one code a minute, five a day) would refuse the second run's
+ * code. No text leaves this process. A real line needs a store that counts: `MemoryCodeStore` is
+ * the reference, `codeStoreContract` its tests.
+ */
+const demoCodes: CodeStore = { take: () => Promise.resolve(true) };
+
 export function createDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
   const doorsOpened: string[] = [];
   const links: CreatedLink[] = [];
   const config = options.config ?? demoCallbackConfig();
   const openedFor = new Set<string>();
   const sentGrants = new Map<string, SignedAccessGrant>();
+  const codeTexts = new Map<string, string>();
   let relay: Server | null = null;
   let starting: Promise<string> | null = null;
   let closed = false;
@@ -205,6 +218,14 @@ export function createDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
       return webhookRelay({ url: await world.relayUrl() }).unlock(input);
     },
   };
+  // The test engine's sender, which keeps every text, and each call's texted code kept apart: runs of
+  // two visitors may ask for one at the same moment. The engine's idempotency keys name the call.
+  const messages: MessageSender = {
+    sendText(input) {
+      if (input.purpose === "one_time_code") codeTexts.set((JSON.parse(input.idempotencyKey) as string[])[1]!, input.body);
+      return t.messages.sendText(input);
+    },
+  };
   // A real adapter (the live demo) is wrapped to record what it answered, so a step finds its own
   // call's link; the fake records its links itself (`t.payments.created`).
   const real = options.payments;
@@ -213,7 +234,7 @@ export function createDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     config,
     ...(options.clock === undefined ? {} : { clock: options.clock }),
     ...(options.ids === undefined ? {} : { ids: options.ids }),
-    adapters: { access: { lobby }, accessSigner, ...(recorded === undefined ? {} : { payments: recorded }), ...(options.stores === undefined ? {} : { records: options.stores.records, ledger: options.stores.ledger }) },
+    adapters: { access: { lobby }, accessSigner, messages, codes: demoCodes, ...(recorded === undefined ? {} : { payments: recorded }), ...(options.stores === undefined ? {} : { records: options.stores.records, ledger: options.stores.ledger }) },
   });
   const { records, ledger } = options.stores ?? t;
   const payments = recorded ?? t.payments;
@@ -236,7 +257,7 @@ export function createDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
       records,
       identity: t.identity,
       carrier: t.carrier,
-      messages: t.messages,
+      messages,
       payments,
       counters: t.counters,
       dialer: t.dialer,
@@ -246,7 +267,7 @@ export function createDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
       emails: undefined,
       savedCards: undefined,
       pinVerifier: undefined,
-      codes: undefined,
+      codes: demoCodes,
       stepUpSigner: undefined,
     },
   }).engine;
@@ -265,6 +286,7 @@ export function createDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     doorsOpened,
     openedFor,
     sentGrants,
+    codeTexts,
     clock,
     config,
     links,
@@ -403,7 +425,7 @@ const ownerCommand: ScriptStep[] = [
   },
 ];
 
-/** Keypad and carrier to level 2, a repair form, a deposit by link settled by a signed webhook, a consent, a receipt. */
+/** Keypad and a texted code to level 2, a repair form, a deposit by link settled by a signed webhook, a consent, a receipt. */
 const deposit: ScriptStep[] = [
   {
     label: "deposit: call started",
@@ -428,6 +450,13 @@ const deposit: ScriptStep[] = [
     async run(w, call) {
       const carrier = await w.engine.checkCarrier(call.callId);
       return pass(`identity match recorded, texted code trusted: ${carrier.textCodeTrusted}`);
+    },
+  },
+  {
+    label: "verify: texted code",
+    async run(w, call) {
+      const matched = await keyTextedCode(w, call.callId);
+      return { detail: matched ? "texted to the number on file, keyed back and matched" : "no match", ok: matched };
     },
   },
   {
@@ -509,7 +538,6 @@ const deposit: ScriptStep[] = [
   },
 ];
 
-/** Keypad and carrier to level 2, the scopes the flow's verify step names. */
 /**
  * Begins verification for a flow with an hourly limit. Over it, the engine fails the flow and
  * throws `RateLimitedError` with the call still open; the host ends that call, so the step ends it
@@ -526,11 +554,26 @@ async function beginOrEnd(w: DemoWorld, call: ScriptRun, input: { accountNumber:
   }
 }
 
+/**
+ * The caller asks for a code by text and keys it. The script reads it off the fake phone, as the
+ * caller would off their own; it is never printed.
+ */
+async function keyTextedCode(w: DemoWorld, callId: string): Promise<boolean> {
+  await w.engine.sendTextCode(callId);
+  // The text goes out after the engine answers: let it.
+  for (let i = 0; i < 10; i++) await new Promise<void>((resolve) => setImmediate(resolve));
+  const text = w.codeTexts.get(callId)!;
+  w.codeTexts.delete(callId);
+  return (await w.engine.checkTextCode(callId, /\d{6}/.exec(text)![0])).matched;
+}
+
+/** Keypad, the carrier and a texted code to level 2, with the scopes the flow's verify step names. */
 export async function verifyToLevel2(w: DemoWorld, call: ScriptRun, scope: string): Promise<StepOutcome> {
   const refused = await beginOrEnd(w, call, { accountNumber: "12345678" });
   if (refused !== null) return refused;
   await w.engine.submitKeypad(call.callId, { dob: "19850214" });
   await w.engine.checkCarrier(call.callId);
+  await keyTextedCode(w, call.callId);
   const verified = await w.engine.finishVerification(call.callId);
   return { detail: `level ${verified.level}, scopes ${verified.scopes.join(", ")}`, ok: verified.level === 2 && verified.scopes.includes(scope) };
 }

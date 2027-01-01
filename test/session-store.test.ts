@@ -13,7 +13,7 @@ import { MemorySessionStore } from "../src/core/session-store.ts";
 import { MAX_WRITE_ATTEMPTS } from "../src/engine.ts";
 import { buildAmountReadBack } from "../src/pay/amount.ts";
 import { createTestEngine, generateTestSigner, sessionStoreContract } from "../src/testing/index.ts";
-import { ACCOUNT, DOB, heard, rejects, setup, testConfig } from "./helpers.ts";
+import { ACCOUNT, DOB, heard, passTextCode, rejects, setup, testConfig } from "./helpers.ts";
 
 describe("MemorySessionStore passes the SessionStore contract", () => {
   for (const c of sessionStoreContract(() => new MemorySessionStore())) it(c.name, c.run);
@@ -220,6 +220,7 @@ describe("ledger entries saved with the step (review item 6)", () => {
     await t.engine.submitKeypad(callId, { dob: DOB });
     t.carrier.set("+15555550100", { identityMatch: "match" });
     await t.engine.checkCarrier(callId);
+    await passTextCode(t, callId);
     const request = { amountMinor: 100, currency: "cad", description: "x", amountSource: "price_list" as const };
     // The ledger goes down: verification's entries stay pending, and so do the read-back's and the
     // caller's yes, each saved before its flush fails; the payment's reservation is saved before

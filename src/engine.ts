@@ -23,7 +23,7 @@ import { assertFlowNotEnded, currentStep } from "./core/flow.ts";
 import type { Actor, DeliveredEvent, EngineEventName, EventListener, ListenerErrorHandler } from "./core/events.ts";
 import { ModuleRegistry, type AssuranceModule, type FlowStep } from "./core/module.ts";
 import { isObject } from "./core/shape.ts";
-import { ATTESTATIONS, capCallLevel, raiseMinimum, scopeClass, scopesForLevel, stepAmount, type AssuranceLevel, type Attestation, type ScopeClass, type StepUpAmount, type VerificationPolicy } from "./core/policy.ts";
+import { ATTESTATIONS, raiseMinimum, scopeClass, scopesForLevel, stepAmount, type AssuranceLevel, type Attestation, type ScopeClass, type StepUpAmount, type VerificationPolicy } from "./core/policy.ts";
 import { cardNumberRedactor, interruptLine, type RedactionFinding, type Redactor } from "./core/redaction.ts";
 import { SUPPORTED_LOCALES, isSupportedLocale, type AdapterName, type CallAccess, type CallDraft, type CallRecord, type EngineAdapters, type EngineRuntime, type FlowStatus, type Locale } from "./core/runtime.ts";
 import { MemorySessionStore } from "./core/session-store.ts";
@@ -1672,9 +1672,9 @@ export class Engine {
     const applied = raised.rules.map((rule) => rule.name);
     if (raised.level === 0) return { ok: true, applied, rules: [] };
     const grant = record.state.grant;
-    // The grant's level is checked against today's minimum, raised for this request, and today's
-    // attestation cap, so a stricter config or a step-up rule applies to grants already issued.
-    const reached = grant !== null && grant.scopes.includes(scope) && now.getTime() < Date.parse(grant.expiresAt) ? capCallLevel(policy, grant.level, record) : 0;
+    // The grant's level is checked as it counts today (`grantLevel`), against today's minimum,
+    // raised for this request, so a stricter config or a step-up rule applies to grants already issued.
+    const reached = grant !== null && grant.scopes.includes(scope) && now.getTime() < Date.parse(grant.expiresAt) ? badge.grantLevel(policy, record, grant) : 0;
     if (reached >= raised.level) return { ok: true, applied, rules: [] };
     return { ok: false, applied, rules: reached < min ? [] : raised.rules.filter((rule) => rule.level > reached).map((rule) => rule.name) };
   }

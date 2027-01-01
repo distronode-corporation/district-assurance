@@ -156,11 +156,14 @@ function policy(patch: Partial<VerificationPolicy> = {}): VerificationPolicy {
 describe("the policy's spoken fields", () => {
   it("can use spoken_knowledge alone at level 1, and only with a factor that is not knowledge above it", () => {
     assert.deepEqual(validatePolicy(policy({ levels: [{ level: 1, anyOf: [["spoken_knowledge"]] }] })), []);
-    assert.deepEqual(validatePolicy(policy({ levels: [{ level: 2, anyOf: [["spoken_knowledge", "carrier_identity_match"]] }] })), []);
+    assert.deepEqual(validatePolicy(policy({ levels: [{ level: 2, anyOf: [["spoken_knowledge", "text_code"], ["spoken_knowledge", "carrier_identity_match", "callback"]] }] })), []);
+    assert.deepEqual(validatePolicy(policy({ levels: [{ level: 2, anyOf: [["spoken_knowledge", "carrier_identity_match"]] }] })), [
+      "level 2 set [spoken_knowledge, carrier_identity_match]: a carrier match does not replace a step the caller takes, so add one of text_code, photo_id, callback",
+    ]);
     assert.deepEqual(validatePolicy(policy({ levels: [{ level: 2, anyOf: [["spoken_knowledge"], ["spoken_knowledge", "keypad_knowledge"]] }] })), [
       "level 2 set [spoken_knowledge]: level 2 and above need two different factors",
-      "level 2 set [spoken_knowledge]: level 2 and above need a factor that is not something the caller knows (text_code, carrier_identity_match, photo_id, callback)",
-      "level 2 set [spoken_knowledge, keypad_knowledge]: level 2 and above need a factor that is not something the caller knows (text_code, carrier_identity_match, photo_id, callback)",
+      "level 2 set [spoken_knowledge]: level 2 and above need a factor that is not something the caller knows (text_code, photo_id, callback)",
+      "level 2 set [spoken_knowledge, keypad_knowledge]: level 2 and above need a factor that is not something the caller knows (text_code, photo_id, callback)",
     ]);
     assert.deepEqual(validatePolicy(policy({ levels: [{ level: 3, anyOf: [["spoken_knowledge", "photo_id"]] }] })), []);
   });

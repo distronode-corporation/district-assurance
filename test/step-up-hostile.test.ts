@@ -9,7 +9,7 @@ import { describe, it } from "node:test";
 import type { FlowConfig } from "../src/core/config.ts";
 import type { StepUpRule } from "../src/core/policy.ts";
 import type { TestEngine } from "../src/testing/index.ts";
-import { ACCOUNT, confirmAmount, DOB, PHONE_ON_FILE, rejects, setup, testConfig } from "./helpers.ts";
+import { ACCOUNT, confirmAmount, DOB, passTextCode, PHONE_ON_FILE, rejects, setup, testConfig } from "./helpers.ts";
 
 const RULES: StepUpRule[] = [
   { name: "large_payment", scope: "payment.request", level: 3, amountOverMinor: { cad: 50000 } },
@@ -27,7 +27,7 @@ function stepUpConfig(patch: (c: FlowConfig) => void = () => undefined): FlowCon
     c.policy.stepUp = structuredClone(RULES);
     c.flows = {
       deposit: {
-        steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["payment.request"] }, pay, { type: "trace.receipt" }],
+        steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["payment.request"] }, pay, { type: "trace.receipt" }],
       },
     };
     patch(c);
@@ -53,6 +53,7 @@ async function level2Call(t: TestEngine, flow?: string): Promise<string> {
   await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
   await t.engine.submitKeypad(callId, { dob: DOB });
   await t.engine.checkCarrier(callId);
+  await passTextCode(t, callId);
   assert.equal((await t.engine.finishVerification(callId)).level, 2);
   return callId;
 }
@@ -95,6 +96,7 @@ describe("hostile #107: step-up", () => {
     await t.engine.beginVerification(callId, { accountNumber: ACCOUNT, reset: true } as never);
     await t.engine.submitKeypad(callId, { dob: DOB });
     await t.engine.checkCarrier(callId);
+    await passTextCode(t, callId);
     await t.engine.finishVerification(callId);
     assert.equal(await t.engine.authorize(callId, "payment.request", { amountMinor: 100, currency: "cad" }), false, "the signal is never cleared");
   });

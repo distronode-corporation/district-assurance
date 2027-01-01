@@ -11,7 +11,7 @@ import { describe, it } from "node:test";
 import type { FlowConfig } from "../src/core/config.ts";
 import { subjectKeyFor } from "../src/verify/knowledge.ts";
 import { TEST_KNOWLEDGE_KEY, testSubject, type TestEngine } from "../src/testing/index.ts";
-import { DOB, pinOnFile, setup, testConfig } from "./helpers.ts";
+import { DOB, passTextCode, pinOnFile, setup, testConfig } from "./helpers.ts";
 
 const NEW_ACCOUNT = "20481937";
 const NEW_PHONE = "+15555550142";
@@ -31,6 +31,7 @@ async function verified(t: TestEngine): Promise<string> {
   await t.engine.beginVerification(callId, { accountNumber: NEW_ACCOUNT });
   await t.engine.submitKeypad(callId, { dob: DOB });
   await t.engine.checkCarrier(callId);
+  await passTextCode(t, callId);
   assert.equal((await t.engine.finishVerification(callId)).level, 2);
   return callId;
 }
@@ -231,6 +232,7 @@ describe("re-check d62c9c6: ids", () => {
       await t.engine.beginVerification(c, { accountNumber: NEW_ACCOUNT });
       await t.engine.submitKeypad(c, { dob: DOB });
       await t.engine.checkCarrier(c);
+      await passTextCode(t, c);
       await t.engine.finishVerification(c);
       for (let i = 1; i <= 5; i++) ids.push(`${c}:${i}`);
     }
@@ -252,6 +254,7 @@ describe("re-check d62c9c6: ids", () => {
     await t1.engine.beginVerification(callId, { accountNumber: NEW_ACCOUNT });
     await t1.engine.submitKeypad(callId, { dob: DOB });
     await t1.engine.checkCarrier(callId);
+    await passTextCode(t1, callId);
     await t1.engine.finishVerification(callId);
     failSessionAfterPut(t1);
     const old = await settle(t1.engine.enrolPin("dup", { pin: X, confirm: X }));
@@ -267,6 +270,7 @@ describe("re-check d62c9c6: ids", () => {
     await t2.engine.beginVerification("dup", { accountNumber: NEW_ACCOUNT });
     await t2.engine.submitKeypad("dup", { dob: DOB });
     await t2.engine.checkCarrier("dup");
+    await passTextCode(t2, "dup");
     assert.equal((await t2.engine.finishVerification("dup")).level, 2, "the new call reached level 2");
     // Its try 1 is refused at the guard (PIN on file), so no pending entry is ever added: no resume.
     const r1 = await settle(t2.engine.enrolPin("dup", { pin: X, confirm: X }));

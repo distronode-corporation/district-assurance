@@ -48,7 +48,7 @@ describe("Caller ID attestation", () => {
       assert.equal((await finished(t)).capped, false);
       const receipt = (await t.engine.endCall(callId))!;
       assert.equal(receipt.body.attestation, expected);
-      assert.deepEqual(receipt.body.verification, { level: 3, methods: ["keypad_knowledge", "photo_id"], policyVersion: "default-1", configRevision: "default" });
+      assert.deepEqual(receipt.body.verification, { level: 3, methods: ["keypad_knowledge", "photo_id"], policyVersion: "default-2", configRevision: "default" });
       assert.equal(receipt.body.v, 1, "an optional field: the format stays version 1");
       assert.equal(verifyReceipt(receipt, t.engine.receiptKeys()), true);
       assert.equal(verifyReceipt({ ...receipt, body: { ...receipt.body, attestation: "A" } }, t.engine.receiptKeys()), expected === "A");
@@ -74,13 +74,13 @@ describe("Caller ID attestation", () => {
       assert.equal(await t.engine.authorize(callId, "payout.update"), cap === 3);
       assert.equal(await t.engine.authorize(callId, "payment.request"), cap >= 2);
       assert.equal(await t.engine.authorize(callId, "status.read"), cap >= 1, "level one's scope only from cap 1");
-      assert.deepEqual(await finished(t), { level: cap, methods: ["keypad_knowledge", "photo_id"], discounted: [], capped: cap < 3, policyVersion: "default-1", configRevision: "default" });
+      assert.deepEqual(await finished(t), { level: cap, methods: ["keypad_knowledge", "photo_id"], discounted: [], capped: cap < 3, policyVersion: "default-2", configRevision: "default" });
       const receipt = (await t.engine.endCall(callId))!;
       assert.equal(receipt.body.attestation, attestation);
       // Decision 11: a receipt held below its methods' level lists only the methods that support the
       // level shown, as under a synthetic voice band; the ledger entry above keeps them all.
       const shown = cap === 0 ? [] : cap === 3 ? ["keypad_knowledge", "photo_id"] : ["keypad_knowledge"];
-      assert.deepEqual(receipt.body.verification, { level: cap, methods: shown, policyVersion: "default-1", configRevision: "default" });
+      assert.deepEqual(receipt.body.verification, { level: cap, methods: shown, policyVersion: "default-2", configRevision: "default" });
     }
   });
 
@@ -93,7 +93,7 @@ describe("Caller ID attestation", () => {
       await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
       await t.engine.submitKeypad(callId, { dob: DOB });
       assert.deepEqual(await t.engine.finishVerification(callId), { level: 1, scopes: ["intake.file", "status.read"] }, "keypad alone stays at level 1");
-      assert.deepEqual(await finished(t), { level: 1, methods: ["keypad_knowledge"], discounted: [], capped: false, policyVersion: "default-1", configRevision: "default" });
+      assert.deepEqual(await finished(t), { level: 1, methods: ["keypad_knowledge"], discounted: [], capped: false, policyVersion: "default-2", configRevision: "default" });
     }
   });
 

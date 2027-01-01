@@ -22,7 +22,7 @@ import { problem, type AssuranceModule, type FlowStep, type ModuleManifest, type
 import type { AssuranceLevel } from "../core/policy.ts";
 import { isDenseArray, isIntegerIn, isObject, unknownKeys } from "../core/shape.ts";
 import type { CallDraft, CallRecord, EngineRuntime } from "../core/runtime.ts";
-import { BADGE, type BadgeSlice } from "../verify/badge.ts";
+import { BADGE, heldToMethods, type BadgeSlice } from "../verify/badge.ts";
 
 export const STEP_UP = "step-up";
 
@@ -261,9 +261,10 @@ function grantSubject(record: CallRecord): string | null {
  * Settles, inside the write that ends a call (before the call's grant is dropped), every token the
  * end decides: one still being signed is failed, so it is never handed out after the call ended;
  * one issued that is no longer its call's (a new verification running, or the call's grant changed
- * or dropped since it was issued) is refused, so hanging up never revives it. Only a token issued
- * for the grant the call still holds as it ends stays exchangeable, until it expires. The ended
- * call has no grant, so this is the last moment its validity can be judged.
+ * or dropped since it was issued, or an earlier version issued it for factors that are not level 2
+ * today) is refused, so hanging up never revives it. Only a token issued for the grant the call
+ * still holds as it ends stays exchangeable, until it expires. The ended call has no grant, so this
+ * is the last moment its validity can be judged.
  */
 export function settleStepUpInFlight(draft: CallDraft): void {
   const slice = draft.record.modules[STEP_UP] as unknown as StepUpSlice | undefined;
@@ -272,7 +273,7 @@ export function settleStepUpInFlight(draft: CallDraft): void {
     if (t.status === "reserved") {
       t.status = "failed";
       draft.emit("stepup.failed", "system", { tokenId: t.tokenId, reason: "call_ended" });
-    } else if (t.status === "issued" && (state.tainted || state.phase === "verifying" || state.grant?.grantId !== t.verificationGrantId)) {
+    } else if (t.status === "issued" && (state.tainted || state.phase === "verifying" || state.grant?.grantId !== t.verificationGrantId || heldToMethods(draft.record, t.level) < t.level)) {
       const reason = state.tainted ? "tainted" : "not_authorized";
       t.status = "refused";
       t.refusedAtEnd = reason;
@@ -397,7 +398,8 @@ export async function exchangeStepUpToken(rt: EngineRuntime, token: unknown, exp
       const reason = state.tainted
         ? "tainted"
         : // A new verification running (maybe for another account), or a grant that changed: no longer the token's.
-          state.phase === "verifying" || (state.phase !== "ended" && state.grant?.grantId !== record.verificationGrantId)
+          // Or a token an earlier version issued for factors that are not level 2 today, also once its call ended.
+          state.phase === "verifying" || (state.phase !== "ended" && state.grant?.grantId !== record.verificationGrantId) || heldToMethods(draft.record, record.level) < record.level
           ? "not_authorized"
           : Date.parse(record.expiresAt) <= Date.parse(rt.now())
             ? "expired"

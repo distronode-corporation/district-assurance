@@ -21,12 +21,12 @@ import { parseStripeEvent } from "../src/webhooks/stripe.ts";
 import { canonicalJson, type JsonValue } from "../src/core/canonical.ts";
 import { MemorySessionStore } from "../src/core/session-store.ts";
 import { FakePaymentLinks } from "../src/testing/fakes.ts";
-import { ACCOUNT, confirmAmount, DOB, PHONE_ON_FILE, rejects, setup, testConfig, verifiedCall , messages} from "./helpers.ts";
+import { ACCOUNT, confirmAmount, DOB, passTextCode, PHONE_ON_FILE, rejects, setup, testConfig, verifiedCall, messages } from "./helpers.ts";
 
 const ACCT = "acct_business_1";
 const request = { amountMinor: 15000, currency: "cad", description: "Deposit", amountSource: "price_list" as const };
 const pay = { type: "paylink.request", amountMinor: 5000, currency: "cad", description: "Deposit", amountSource: "price_list" };
-const verify = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["payment.request"] };
+const verify = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["payment.request"] };
 
 function withFlow(step: Record<string, unknown>, settings: Record<string, unknown> = { mode: "platform", connectedAccountId: ACCT }): FlowConfig {
   return testConfig((c) => {
@@ -35,7 +35,7 @@ function withFlow(step: Record<string, unknown>, settings: Record<string, unknow
   });
 }
 
-const registry = () => new ModuleRegistry({ adapters: ["ledger", "records", "carrier", "identity", "messages", "payments", "signer", "counters"], modules: builtInModules() });
+const registry = () => new ModuleRegistry({ adapters: ["ledger", "records", "carrier", "identity", "messages", "codes", "payments", "signer", "counters"], modules: builtInModules() });
 
 /** Problems of a config's paylink parts, without their paths. */
 function problems(config: FlowConfig): string[] {
@@ -49,6 +49,7 @@ async function onPayStep(t: ReturnType<typeof setup>): Promise<string> {
   await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
   await t.engine.submitKeypad(callId, { dob: DOB });
   await t.engine.checkCarrier(callId);
+  await passTextCode(t, callId);
   assert.equal((await t.engine.finishVerification(callId)).level, 2);
   return callId;
 }
@@ -476,7 +477,7 @@ describe("paylink: the engine's own deadline", () => {
     }
     // A step whose own mode is invalid is reported for that, not checked against the adapter.
     assert.deepEqual(
-      validateConfig(withFlow({ ...pay, mode: "cash" }), new ModuleRegistry({ adapters: ["ledger", "records", "carrier", "identity", "messages", "payments", "signer", "counters"], capabilities: { payments: { ...platformOnly, refund: true } }, modules: builtInModules() })),
+      validateConfig(withFlow({ ...pay, mode: "cash" }), new ModuleRegistry({ adapters: ["ledger", "records", "carrier", "identity", "messages", "codes", "payments", "signer", "counters"], capabilities: { payments: { ...platformOnly, refund: true } }, modules: builtInModules() })),
       ["flows.deposit.steps[1] (paylink.request): mode must be connect or platform"],
     );
   });
@@ -761,7 +762,7 @@ describe("paylink: the engine's own deadline", () => {
     const off = setup({ adapters: { payments: bare as never }, config: testConfig((c) => delete (c.modules as Record<string, unknown>).paylink) });
     assert.throws(() => off.engine.configure(testConfig()), refused);
     // A registry that only knows adapter names cannot tell, and does not refuse.
-    assert.deepEqual(validateConfig(testConfig(), new ModuleRegistry({ adapters: ["ledger", "records", "carrier", "identity", "messages", "payments", "signer", "pinVerifier", "counters"], modules: builtInModules() })), []);
+    assert.deepEqual(validateConfig(testConfig(), new ModuleRegistry({ adapters: ["ledger", "records", "carrier", "identity", "messages", "codes", "payments", "signer", "pinVerifier", "counters"], modules: builtInModules() })), []);
   });
 
   it("refuses on a call that started with paylink off", async () => {

@@ -254,7 +254,7 @@ describe("reference UI: demo routes", () => {
 
   it("lists the demo's four flows with their steps", async () => {
     const { flows } = (await (await fetch(`${s.base}/demo/flows`)).json()) as { flows: Array<{ flow: string; summary: string; steps: string[] }> };
-    assert.deepEqual(flows.map((f) => [f.flow, f.steps.length]), [["owner-command", 6], ["deposit", 12], ["deposit-connect", 6], ["entry", 6]]);
+    assert.deepEqual(flows.map((f) => [f.flow, f.steps.length]), [["owner-command", 6], ["deposit", 13], ["deposit-connect", 6], ["entry", 6]]);
     assert.match(flows[1]!.summary, /deposit/);
     assert.equal((await fetch(`${s.base}/demo/flows`, { method: "POST", headers: json, body: "{}" })).status, 405);
   });

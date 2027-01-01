@@ -24,7 +24,7 @@ import { verifyReceipt, type SignedReceipt } from "../src/prove/receipt.ts";
 import { isStopRequest } from "../src/prove/consent.ts";
 import { FakeCarrierSignals, FakeFieldCipher, FakeIdentityProvider, FakeMessageSender, FakePaymentLinks, MemoryAttemptCounters, MemoryConsentStore, MemoryRecordStore, generateTestSigner } from "../src/testing/fakes.ts";
 import { TEST_KNOWLEDGE_KEY, auditLedgerContract, createTestEngine, sessionStoreContract, type TestEngine } from "../src/testing/index.ts";
-import { ACCOUNT, confirmAmount, DOB, PHONE_ON_FILE, PIN, form, heard, rejects, setup, testConfig, verifiedCall, waitOut } from "./helpers.ts";
+import { ACCOUNT, confirmAmount, DOB, passTextCode, PHONE_ON_FILE, PIN, form, heard, rejects, setup, testConfig, verifiedCall, waitOut } from "./helpers.ts";
 
 /** The digest of the read-back the caller heard, or any digest once no draft is open (a filed or released intake asks for none). */
 async function readBackOf(t: { engine: { intakeReadBack(callId: string): Promise<{ digest: string }> } }, callId: string): Promise<string> {
@@ -330,7 +330,7 @@ describe("Engine verify", () => {
     assert.equal((await t.engine.state(callId)).factors.length, 2);
   });
 
-  it("asks the carrier about the number on file after a match, and records identity match", async () => {
+  it("asks the carrier about the number on file after a match, and records identity match, which does not count alone", async () => {
     const t = setup();
     const { callId } = await t.engine.startCall();
     await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
@@ -341,10 +341,9 @@ describe("Engine verify", () => {
     assert.equal((await t.engine.state(callId)).factors.length, 1, "identity match unavailable records nothing");
     t.carrier.set(PHONE_ON_FILE, { identityMatch: "match", lastSimSwapHoursAgo: 3 });
     assert.deepEqual(await t.engine.checkCarrier(callId), { textCodeTrusted: false });
-    assert.deepEqual(await t.engine.finishVerification(callId), {
-      level: 2,
-      scopes: ["intake.file", "payment.request", "status.read"],
-    });
+    // The keypad and a carrier match: level 1, since the caller took no step beyond what they know.
+    assert.deepEqual(await t.engine.finishVerification(callId), { level: 1, scopes: ["intake.file", "status.read"] });
+    assert.equal(await t.engine.authorize(callId, "payment.request"), false);
     const carrierEvent = (await t.ledger.list()).find((e) => e.event === "verification.carrier_checked" && e.detail.identityMatch === "match");
     assert.deepEqual(carrierEvent?.detail, { checked: true, textCodeTrusted: false, identityMatch: "match" });
     await assert.rejects(t.engine.checkCarrier(callId), rejects("invalid_transition"), "only while verifying");
@@ -1438,6 +1437,7 @@ describe("Engine pay: saved-card charges (PAY-4)", () => {
     if (level === 2) {
       t.carrier.set(PHONE_ON_FILE, { identityMatch: "match" });
       await t.engine.checkCarrier(callId);
+      await passTextCode(t, callId);
     }
     assert.equal((await t.engine.finishVerification(callId)).level, level);
     return callId;
@@ -1560,7 +1560,7 @@ describe("Engine pay: saved-card charges (PAY-4)", () => {
     const flowing = charging({
       patch: (c) =>
         (c.flows = {
-          deposit: { steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["payment.request", SAVED_CARD_SCOPE] }, { type: "paylink.request", ...request }] },
+          deposit: { steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["payment.request", SAVED_CARD_SCOPE] }, { type: "paylink.request", ...request }] },
         }),
     });
     flowing.carrier.set(PHONE_ON_FILE, { identityMatch: "match" });
@@ -1568,6 +1568,7 @@ describe("Engine pay: saved-card charges (PAY-4)", () => {
     await flowing.engine.beginVerification(inFlow, { accountNumber: ACCOUNT });
     await flowing.engine.submitKeypad(inFlow, { dob: DOB });
     await flowing.engine.checkCarrier(inFlow);
+    await passTextCode(flowing, inFlow);
     assert.equal((await flowing.engine.finishVerification(inFlow)).level, 2);
     await confirmAmount(flowing.engine, inFlow);
     await assert.rejects(flowing.engine.chargeSavedCard(inFlow, request), rejects("precondition_failed", /outside a flow/));
@@ -1899,7 +1900,7 @@ describe("Engine prove", () => {
     const receipt = (await t.engine.endCall(callId))!;
     assert.equal(verifyReceipt(receipt, t.engine.receiptKeys()), true);
     assert.deepEqual(await t.engine.receipt(callId), receipt);
-    assert.deepEqual(receipt.body.verification, { level: 3, methods: ["keypad_knowledge", "photo_id"], policyVersion: "default-1", configRevision: "default" });
+    assert.deepEqual(receipt.body.verification, { level: 3, methods: ["keypad_knowledge", "photo_id"], policyVersion: "default-2", configRevision: "default" });
     assert.equal(receipt.body.consents.length, 2);
     const entries = await t.ledger.list();
     assert.equal(verifyChain(entries).ok, true);
@@ -1917,7 +1918,7 @@ describe("Engine prove", () => {
     await t.engine.submitKeypad(callId, { dob: DOB });
     await t.engine.finishVerification(callId);
     const first = (await t.engine.state(callId)).grant!;
-    assert.deepEqual([first.policyVersion, first.configRevision], ["default-1", "default"]);
+    assert.deepEqual([first.policyVersion, first.configRevision], ["default-2", "default"]);
     // A newer config judges the next verification: the call keeps the revision it started under, the grant names the newer one.
     t.engine.configure(testConfig((c) => {
       c.revision = "2026-11-18.2";
@@ -1936,11 +1937,11 @@ describe("Engine prove", () => {
     assert.deepEqual(entries.find((e) => e.event === "call.started")!.detail, { locale: "en", revision: "default", attestation: "none" });
     assert.deepEqual(
       entries.filter((e) => e.event === "verification.finished").map((e) => [e.detail.policyVersion, e.detail.configRevision]),
-      [["default-1", "default"], ["custom-2", "2026-11-18.2"]],
+      [["default-2", "default"], ["custom-2", "2026-11-18.2"]],
     );
     assert.deepEqual(
       entries.filter((e) => e.event === "grant.issued").map((e) => [e.detail.policyVersion, e.detail.configRevision]),
-      [["default-1", "default"], ["custom-2", "2026-11-18.2"]],
+      [["default-2", "default"], ["custom-2", "2026-11-18.2"]],
     );
   });
 
@@ -1952,7 +1953,7 @@ describe("Engine prove", () => {
     assert.deepEqual(await t.engine.finishVerification(callId), { level: 0, scopes: [] });
     assert.equal((await t.engine.state(callId)).grant, null);
     const receipt = await t.engine.endCall(callId);
-    assert.deepEqual(receipt!.body.verification, { level: 0, methods: [], policyVersion: "default-1", configRevision: "default" });
+    assert.deepEqual(receipt!.body.verification, { level: 0, methods: [], policyVersion: "default-2", configRevision: "default" });
   });
 
   it("lists no methods on a receipt for an unverified call", async () => {

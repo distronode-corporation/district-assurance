@@ -97,7 +97,7 @@ describe("currency decimals: refused before anything is said or charged", () => 
         testConfig((c) => {
           c.flows.pay = {
             steps: [
-              { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["payment.request"] },
+              { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["payment.request"] },
               { type: "paylink.request", amountMinor, currency, description: "Deposit", amountSource: "price_list" },
             ],
           } as never;

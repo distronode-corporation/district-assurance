@@ -15,7 +15,7 @@ import { confirmAmount, rejects, setup, testConfig, verifiedCall } from "./helpe
 const ACCT = "acct_business_1";
 const request = { amountMinor: 15000, currency: "cad", description: "Deposit", amountSource: "price_list" as const };
 const pay = { type: "paylink.request", amountMinor: 5000, currency: "cad", description: "Deposit", amountSource: "price_list" };
-const verify = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["payment.request"] };
+const verify = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["payment.request"] };
 
 /** A verified call with a platform payment of 150.00 CAD, paid; Stripe named payment intent `pi_1`. */
 async function paidCall(t: TestEngine): Promise<string> {

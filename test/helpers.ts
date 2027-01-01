@@ -10,7 +10,7 @@ import type { FlowConfig } from "../src/core/config.ts";
 import { EngineError, type EngineErrorCode } from "../src/core/errors.ts";
 import { hmacSha256Hex } from "../src/core/hash.ts";
 import type { Engine } from "../src/engine.ts";
-import type { Locale } from "../src/core/runtime.ts";
+import type { CallRecord, Locale } from "../src/core/runtime.ts";
 import type { IntakeForm } from "../src/file/intake.ts";
 import { defaultConfig } from "../src/modules.ts";
 import type { PaymentInput } from "../src/pay/paylink.ts";
@@ -38,10 +38,11 @@ export function testConfig(patch: (config: FlowConfig) => void = () => undefined
   const config = defaultConfig();
   config.modules.badge = {
     settings: {
-      factors: ["keypad_knowledge", "pin", "carrier_identity_match", "photo_id"],
+      factors: ["keypad_knowledge", "pin", "carrier_identity_match", "text_code", "photo_id"],
       pin: { mode: "keyed_hash", minDigits: 4, maxDigits: 8, maxAttemptsPerCall: 3 },
     },
   };
+  config.policy.textCodeCountryCodes = ["1"];
   config.modules.dossier = { settings: { forms: [structuredClone(form)] } as unknown as JsonValue };
   config.modules.trace = { settings: { receipts: true, wordings: [structuredClone(wording)] } };
   patch(config);
@@ -78,6 +79,18 @@ export const rejects =(code: EngineErrorCode, message?: RegExp) => (e: unknown) 
 export async function confirmAmount(engine: Engine, callId: string, input?: PaymentInput): Promise<void> {
   const back = await engine.readBackPayment(callId, input);
   await engine.confirmPaymentAmount(callId, { digest: back.digest, confirmedBy: "keypad" });
+}
+
+/**
+ * The caller keyed the texted code right: the factor `checkTextCode` records, put on the call
+ * without a text being sent, for tests about something else that need a call at level 2. The code
+ * itself is tested in verify-text-code.test.ts, and the demo and the simulator run it for real.
+ */
+export async function passTextCode(t: Pick<TestEngine, "engine" | "sessions" | "clock">, callId: string): Promise<void> {
+  const stored = (await t.sessions.get(t.engine.workspaceId, callId))!;
+  const record = structuredClone(stored.record) as unknown as CallRecord;
+  record.state.factors.push({ kind: "text_code", passed: true, at: t.clock.now().toISOString() });
+  assert.equal((await t.sessions.compareAndSet(t.engine.workspaceId, callId, stored.version, record as unknown as JsonValue)).ok, true);
 }
 
 /** The digest of the read-back the caller hears now, for `confirmIntake`. */

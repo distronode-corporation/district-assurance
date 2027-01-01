@@ -12,7 +12,7 @@ import { ConfigError, validateConfig, type FlowConfig } from "../src/core/config
 import type { AssuranceModule } from "../src/core/module.ts";
 import { subjectKeyFor } from "../src/verify/knowledge.ts";
 import { TEST_KNOWLEDGE_KEY } from "../src/testing/index.ts";
-import { ACCOUNT, confirmAmount, DOB, PHONE_ON_FILE, PIN, heard, rejects, setup, testConfig, verifiedCall, waitOut } from "./helpers.ts";
+import { ACCOUNT, confirmAmount, DOB, passTextCode, PHONE_ON_FILE, PIN, heard, rejects, setup, testConfig, verifiedCall, waitOut } from "./helpers.ts";
 
 const OWNER = subjectKeyFor(TEST_KNOWLEDGE_KEY, ACCOUNT);
 const pay = { type: "paylink.request", amountMinor: 15000, currency: "cad", description: "Deposit", amountSource: "price_list" } as const;
@@ -26,7 +26,7 @@ function flowConfig(patch: (c: FlowConfig) => void = () => undefined): FlowConfi
       "owner-command": { steps: [{ type: "badge.verify", level: 1, factors: ["pin"], scopes: ["owner.command"] }] },
       deposit: {
         steps: [
-          { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["intake.file", "payment.request"] },
+          { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["intake.file", "payment.request"] },
           { type: "dossier.collect", form: "repair" },
           pay,
           { type: "trace.consent", purpose: "texts" },
@@ -142,7 +142,7 @@ describe("flows", () => {
 
   it("fails the flow on a consent of no, before any money step (review blocker 2)", async () => {
     const steps = (require?: string) => [
-      { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["payment.request"] },
+      { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["payment.request"] },
       { type: "trace.consent", purpose: "texts", ...(require === undefined ? {} : { require }) },
       pay,
     ];
@@ -153,6 +153,7 @@ describe("flows", () => {
       await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
       await t.engine.submitKeypad(callId, { dob: DOB });
       await t.engine.checkCarrier(callId);
+      await passTextCode(t, callId);
       await t.engine.finishVerification(callId);
       await t.engine.recordConsent(callId, { purpose: "texts", answer: "no" });
       assert.equal((await t.engine.flowPosition(callId))!.status, expected, String(require));
@@ -185,6 +186,7 @@ describe("flows", () => {
     await t.engine.submitKeypad(callId, { dob: DOB });
     await assert.rejects(t.engine.startPhotoId(callId), rejects("precondition_failed", /does not use the photo_id factor/));
     await t.engine.checkCarrier(callId);
+    await passTextCode(t, callId);
     assert.equal((await t.engine.finishVerification(callId)).level, 2);
     assert.equal((await t.engine.flowPosition(callId))!.step!.type, "dossier.collect");
     await assert.rejects(t.engine.requestPayment(callId), rejects("precondition_failed", /on step dossier.collect/));
@@ -203,7 +205,7 @@ describe("flows", () => {
     const done = await t.engine.flowPosition(callId);
     assert.deepEqual([done!.status, done!.index], ["completed", 5]);
     const receipt = await t.engine.endCall(callId);
-    assert.deepEqual(receipt!.body.verification, { level: 2, methods: ["carrier_identity_match", "keypad_knowledge"], policyVersion: "default-1", configRevision: "default" });
+    assert.deepEqual(receipt!.body.verification, { level: 2, methods: ["carrier_identity_match", "keypad_knowledge", "text_code"], policyVersion: "default-2", configRevision: "default" });
     assert.equal(receipt!.body.records.length, 1);
   });
 
@@ -222,6 +224,7 @@ describe("flows", () => {
     await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
     await t.engine.submitKeypad(callId, { dob: DOB });
     await t.engine.checkCarrier(callId);
+    await passTextCode(t, callId);
     await t.engine.finishVerification(callId);
     await assert.rejects(t.engine.startIntake(callId, "other"), rejects("precondition_failed", /collects repair/));
     await t.engine.startIntake(callId, "repair");

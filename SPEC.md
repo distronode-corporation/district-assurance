@@ -204,9 +204,18 @@ of its sets has passed. `validatePolicy(policy, knownFactors)` refuses:
 - at level 3, a set without `photo_id`;
 - a set made only of possession of the number on file (`text_code`, `callback`): `[text_code]`,
   `[callback]` and `[text_code, callback]` are refused at every level;
-- a set at level 2 or 3 made only of things the caller knows: it needs `text_code`,
-  `carrier_identity_match`, `photo_id` or `callback` (keypad knowledge, the PIN, spoken answers and
-  plug-ins are knowledge);
+- a set at level 2 or 3 without a step the caller takes: it needs one of `CALLER_STEP_FACTORS`
+  (`text_code`, `photo_id` or `callback`). Keypad knowledge, the PIN, spoken answers and plug-ins
+  are knowledge (code `policy.factor_set_non_knowledge`). `carrier_identity_match` is not something
+  the caller knows, but it is not a step they take either: it compares two records about the number
+  on file, and the caller plays no part in it. It may stand in such a set beside one of the three,
+  or count at level 1 (code `policy.factor_set_caller_step`). For example,
+  `[keypad_knowledge, carrier_identity_match]` is refused and `[keypad_knowledge, text_code]` is not;
+- a set at level 2 or 3 that is all about the number on file: `text_code`, `callback` and
+  `carrier_identity_match` in any combination. None of them says more about the caller, so the set
+  needs something the caller knows or `photo_id` beside them (code
+  `policy.factor_set_knowledge_or_photo_id`). For example, `[text_code, carrier_identity_match]` is
+  refused and `[pin, text_code, carrier_identity_match]` is not;
 - a scope with no class, or below its class's floor. A scope's class is the strictest of what its
   name implies (`payment.`, `payout.`, `refund.`, `transfer.`, `charge.`: money; `contact.`:
   contact; `entry.`, `access.`: access; `status.`, `intake.`: none), what an installed module's
@@ -230,8 +239,9 @@ of its sets has passed. `validatePolicy(policy, knownFactors)` refuses:
 
 It checks every part in one pass: a malformed part is reported and the others are still checked.
 
-The default policy: level 1 is keypad knowledge; level 2 is keypad plus a trusted texted code, or
-keypad plus carrier identity match, or a PIN plus a texted code; level 3 is keypad plus photo ID.
+The default policy (`default-2`): level 1 is keypad knowledge; level 2 is keypad plus a trusted
+texted code, or a PIN plus a texted code; level 3 is keypad plus photo ID. (`default-1`, up to
+1.0.0, also took keypad plus carrier identity match for level 2.)
 Scopes: `status.read` 1, `intake.file` 1, `payment.request` 2, `contact.update` 3, `payout.update`
 3. Two keypad attempts per call. With a carrier answer, a texted code or a callback counts only
 when the answer covered SIM changes (`simSwapChecked`) and reported no SIM change in the last 72
@@ -319,7 +329,12 @@ newer than the call's own `revision` when the config changed during the call).
 `authorize(callId, scope, amount?)` is true only for a scope the policy lists, on a call that has
 not ended, whose minimum is 0 or whose grant includes it, has not expired, and has a level at or
 above the scope's minimum under the config in force now, raised by the step-up rules that hold now
-(above; `amount` is `{amountMinor, currency}`, in a flow by default the current step's). The
+(above; `amount` is `{amountMinor, currency}`, in a flow by default the current step's). The grant's
+level is its own, held to the attestation cap in force now, and to level 1 when the methods behind it
+lack what a set at level 2 needs: versions up to 1.0.0 gave level 2 for keypad knowledge and a
+carrier match, or for a texted code and that match under a policy that said so, and a call in
+progress may still hold such a grant. Choosing a PIN asks for the same level. The receipt keeps what
+was decided at the time. The
 steps' own checks (a payment, an intake, an outside module's step, Gate's door) use the same raised
 minimum, for the request's own amount, so a grant already issued is held to it. The first time a
 rule raises a minimum on a call, it is written to the ledger by name (`policy.step_up`), never with
@@ -993,7 +1008,7 @@ A second PIN that an owner made to call under pressure enters instead of the PIN
 A host that runs a sign-in on one engine call (an owner keying the PIN on the business's line) and
 then a flow on another engine call of the same phone call can carry the PIN factor across, once,
 instead of asking for the PIN again. The PIN factor only: every other factor the second call's
-policy asks for (a texted code, a carrier match) is still needed there, so under the default policy
+policy asks for (a texted code, for example) is still needed there, so under the default policy
 a reused PIN reaches level 2 only with a texted code (`[pin, text_code]`), as a keyed one does.
 
 - Settings: Badge's `pin.reuse: {maxAgeSeconds}` (30 to 300) turns reuse on for the calls this
@@ -1106,7 +1121,10 @@ without a condition runs for every caller, as before.
 A step validator sees another module's validated settings through the
 context's `settingsOf(name)` (null for a module off or whose settings were refused), as
 `paylink.channel` reads Trace's wordings. Cross-checks against a module's settings or the
-policy are skipped when those did not validate (their own problems are reported). The engine
+policy are skipped when those did not validate (their own problems are reported), with one exception:
+when a policy's only problems are factor sets that lack what level 2 needs
+(`policy.factor_set_caller_step`, `policy.factor_set_knowledge_or_photo_id`), the steps are checked
+against its other sets, so the config names the sets and the steps that counted on them in one pass. The engine
 refuses a config with any problem (`ConfigError`, code `invalid_input`, with `problems`).
 `configProblems(config, registry)` answers the same problems in the form a dashboard localizes:
 `{path, code, params, message}`, where `path` is the sentence's own beginning (`modules.badge.settings`,
@@ -3088,7 +3106,8 @@ for a bad token; a write that fails is thrown as it is.
 - Each of these uses the token up (`refused`, `stepup.refused` with `digest` and `reason`):
   `tainted` (the call was tainted since, at any time before the exchange); `not_authorized` (a
   new verification is running on the call, or the call has not ended and its verification grant
-  is no longer the token's: verified again, or dropped; or the end of the call refused it, above);
+  is no longer the token's: verified again, or dropped; or the end of the call refused it, above;
+  or a version up to 1.0.0 issued it for factors that lack what level 2 needs, section 4);
   `expired`; `mismatch` (another `audience`, a subject whose `stepUpSubject` is not the
   token's `sub`, or another nonce, compared in constant time). So anyone who holds the token can
   use it up with a wrong nonce: a refusal is final by design (a guessed nonce never gets a second

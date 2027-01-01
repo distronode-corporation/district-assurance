@@ -24,7 +24,7 @@ const OTHER_ACCOUNT = "87654321";
 const number = (n: number): string => `+1555555${String(n).padStart(4, "0")}`;
 const startCounter = (scope: AttemptCounterKey["scope"], key: string): AttemptCounterKey => ({ workspaceId: "ws_test", factor: FLOW_START, scope, key });
 const pay = { type: "paylink.request", amountMinor: 15000, currency: "cad", description: "Deposit", amountSource: "price_list" } as const;
-const verify2 = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"] };
+const verify2 = { type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"] };
 
 /** Flows for an owner's command, a status check, a payment, a door, and a level 2 verification with no listed scopes. */
 function limitsConfig(patch: (c: FlowConfig) => void = () => undefined): FlowConfig {
@@ -114,7 +114,7 @@ describe("failures count across flows (VER-15)", () => {
   });
 
   it("has no setting that separates them by flow or call", () => {
-    const registry = new ModuleRegistry({ adapters: ["ledger", "records", "counters", "carrier", "identity", "messages", "payments", "signer"], modules: builtInModules() });
+    const registry = new ModuleRegistry({ adapters: ["ledger", "records", "counters", "carrier", "identity", "messages", "codes", "payments", "signer"], modules: builtInModules() });
     const problems = (patch: (c: Record<string, any>) => void): string[] => {
       const c = limitsConfig() as unknown as Record<string, any>;
       patch(c);
@@ -130,7 +130,7 @@ describe("failures count across flows (VER-15)", () => {
 
 describe("the hourly limit on flow starts (VER-15)", () => {
   it("checks the limits in Badge's lockout setting: 5 per subject and 10 per number are the most", () => {
-    const registry = new ModuleRegistry({ adapters: ["ledger", "records", "counters", "carrier", "identity", "messages", "payments", "signer"], modules: builtInModules() });
+    const registry = new ModuleRegistry({ adapters: ["ledger", "records", "counters", "carrier", "identity", "messages", "codes", "payments", "signer"], modules: builtInModules() });
     const at = (value: unknown) => validateConfig(limitsConfig(withLimits(value as never)), registry);
     assert.deepEqual(at({}), []);
     assert.deepEqual(at({ subject: 1, number: 10 }), []);

@@ -16,7 +16,7 @@ import type { DisputeOutcome } from "../src/pay/refunds.ts";
 import { MemoryAuditLedger } from "../src/prove/ledger.ts";
 import { FakeAccessController, FakeMessageSender, FakePaymentLinks, FixedClock, MemoryCodeStore, generateTestSigner } from "../src/testing/index.ts";
 import { parseStripeEvent } from "../src/webhooks/stripe.ts";
-import { ACCOUNT, DOB, PHONE_ON_FILE, confirmAmount, rejects, setup, testConfig, verifiedCall } from "./helpers.ts";
+import { ACCOUNT, DOB, passTextCode, PHONE_ON_FILE, confirmAmount, rejects, setup, testConfig, verifiedCall } from "./helpers.ts";
 
 const request = { amountMinor: 15000, currency: "cad", description: "Deposit", amountSource: "price_list" as const };
 
@@ -217,6 +217,7 @@ describe("L1 review: access codes", () => {
       await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
       await t.engine.submitKeypad(callId, { dob: DOB });
       await t.engine.checkCarrier(callId);
+      await passTextCode(t, callId);
       await t.engine.finishVerification(callId);
       assert.equal((await codes.issue(t.engine, callId, { target: "side-door", lifetimeSeconds: 600 })).status, "delivered");
       issued.push(/door code: (\d{8})/.exec(texts.sent.at(-1)!.body)![1]!);

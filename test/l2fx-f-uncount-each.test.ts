@@ -39,7 +39,7 @@ describe("a flow start that wrote nothing", () => {
     const t = setup({
       adapters: { counters },
       config: testConfig((c) => {
-        c.flows = { pay: { steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match"], scopes: ["payment.request"] }] } };
+        c.flows = { pay: { steps: [{ type: "badge.verify", level: 2, factors: ["keypad_knowledge", "carrier_identity_match", "text_code"], scopes: ["payment.request"] }] } };
       }),
     });
     const { callId } = await t.engine.startCall({ callingNumber: CALLING });
