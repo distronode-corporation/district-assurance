@@ -13,6 +13,7 @@ import type { JsonValue } from "../src/core/canonical.ts";
 import { validateConfig, type FlowConfig } from "../src/core/config.ts";
 import { hmacSha256Hex, sha256Hex } from "../src/core/hash.ts";
 import { ModuleRegistry, problem } from "../src/core/module.ts";
+import type { CallRecord } from "../src/core/runtime.ts";
 import { MemorySessionStore } from "../src/core/session-store.ts";
 import { stepUpAcr, stepUpModule, stepUpSubject } from "../src/gate/step-up.ts";
 import { builtInModules } from "../src/modules.ts";
@@ -628,6 +629,22 @@ describe("step-up: the end of the call", () => {
     await t.engine.endCall(callId);
     assert.equal((await t.engine.exchangeStepUpToken(token, portal)).ok, true);
     assert.deepEqual(await t.engine.exchangeStepUpToken(token, portal), { ok: false, reason: "unknown" });
+  });
+
+  it("refuses a token an earlier version issued for factors that are not level 2 today, before and after the end of its call", async () => {
+    for (const end of ["never", "before the update", "after the update"]) {
+      const t = endSetup();
+      const { callId, token } = await issued(t);
+      if (end === "before the update") await t.engine.endCall(callId);
+      // As 1.0.0 left the call: the same grant and token, for keypad knowledge and a carrier match.
+      const stored = (await t.sessions.get("ws_test", callId))!;
+      const record = structuredClone(stored.record) as unknown as CallRecord;
+      Object.assign(record.modules.badge as object, { lastMethods: ["carrier_identity_match", "keypad_knowledge"] });
+      assert.equal((await t.sessions.compareAndSet("ws_test", callId, stored.version, record as unknown as JsonValue)).ok, true);
+      if (end === "after the update") await t.engine.endCall(callId);
+      assert.deepEqual(await t.engine.exchangeStepUpToken(token, portal), { ok: false, reason: "not_authorized" }, end);
+      assert.deepEqual((await stepUpTokens(t, callId)).map((r) => r.status), ["refused"], end);
+    }
   });
 
   it("G: lists the call's tokens on the receipt as they stood at the end, still at version 1", async () => {

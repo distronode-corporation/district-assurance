@@ -149,6 +149,26 @@ describe("a config saved for 1.0.0 that counts a carrier match as level 2", () =
     }
   });
 
+  it("gets to level 2 by a texted code or a callback only with the carrier check kept in the step, as the changelog says", async () => {
+    const file = join(mkdtempSync(join(tmpdir(), "da-level-two-")), "config.json");
+    for (const by of ["text_code", "callback"]) {
+      for (const carrier of [["carrier_identity_match"], []]) {
+        const factors = ["keypad_knowledge", by, ...carrier];
+        const config = testConfig((c) => {
+          c.policy.levels[1]!.anyOf = [["keypad_knowledge", by]];
+          c.modules.badge = { settings: { factors } };
+          c.flows = { deposit: { steps: [{ type: "badge.verify", level: 2, factors, scopes: ["payment.request"] }] } };
+        });
+        writeFileSync(file, JSON.stringify(config));
+        const out: string[] = [];
+        const code = await main(["simulate", file, "--flow", "deposit", "--script", "pass"], { out: (line) => out.push(line), err: (line) => out.push(line) });
+        assert.equal(code, 0, "the config is accepted either way");
+        assert.equal(out.includes("flow: completed"), carrier.length > 0, factors.join(", "));
+        assert.equal(out.includes("flow: failed"), carrier.length === 0, factors.join(", "));
+      }
+    }
+  });
+
   it("still names the sets when the policy has another problem, and the steps once that one is gone", () => {
     const both = saved((c) => (c.policy.keypadFields = []));
     assert.deepEqual(validateConfig(both, registry()), [refusedSet("keypad_knowledge, carrier_identity_match").message, refusedSet("pin, carrier_identity_match").message, "policy: keypadFields is empty"]);

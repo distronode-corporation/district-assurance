@@ -699,16 +699,20 @@ function supportingMethods(policy: VerificationPolicy, methods: readonly FactorK
 }
 
 /**
- * The level a call's grant counts for today: its own, under the attestation cap in force, and at
- * most 1 when the factors behind it lack what level 2 needs. Versions up to 1.0.0 gave level 2 for
- * keypad knowledge and a carrier match, or, under a host's own policy, for a texted code and that
- * match, and a call in progress may still hold such a grant.
+ * A level the call's last verification gave, held to 1 when the factors behind it lack what level 2
+ * needs. Versions up to 1.0.0 gave level 2 for keypad knowledge and a carrier match, or, under a
+ * host's own policy, for a texted code and that match, and a call may still hold a grant, or a
+ * step-up token issued for one, from then.
  */
-export function grantLevel(policy: VerificationPolicy, record: CallRecord, grant: Grant): AssuranceLevel {
-  const level = capCallLevel(policy, grant.level, record);
+export function heldToMethods(record: CallRecord, level: AssuranceLevel): AssuranceLevel {
   // A grant and its verification's methods are written together (`finishVerification`).
   const { lastMethods } = record.modules[BADGE] as unknown as BadgeSlice;
   return level >= 2 && missingForLevelTwo(lastMethods) !== null ? 1 : level;
+}
+
+/** The level a call's grant counts for today: its own, under the attestation cap in force, held to its methods (`heldToMethods`). */
+export function grantLevel(policy: VerificationPolicy, record: CallRecord, grant: Grant): AssuranceLevel {
+  return heldToMethods(record, capCallLevel(policy, grant.level, record));
 }
 
 /** A level held to a band: at most 1 in `level_1`. */

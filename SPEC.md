@@ -3106,7 +3106,8 @@ for a bad token; a write that fails is thrown as it is.
 - Each of these uses the token up (`refused`, `stepup.refused` with `digest` and `reason`):
   `tainted` (the call was tainted since, at any time before the exchange); `not_authorized` (a
   new verification is running on the call, or the call has not ended and its verification grant
-  is no longer the token's: verified again, or dropped; or the end of the call refused it, above);
+  is no longer the token's: verified again, or dropped; or the end of the call refused it, above;
+  or a version up to 1.0.0 issued it for factors that lack what level 2 needs, section 4);
   `expired`; `mismatch` (another `audience`, a subject whose `stepUpSubject` is not the
   token's `sub`, or another nonce, compared in constant time). So anyone who holds the token can
   use it up with a wrong nonce: a refusal is final by design (a guessed nonce never gets a second

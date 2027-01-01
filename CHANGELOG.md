@@ -65,9 +65,16 @@ gives the same list.
 { "type": "badge.verify", "level": 2, "factors": ["keypad_knowledge", "carrier_identity_match", "text_code"] }
 ```
 
-The carrier match may stay in the step: a texted code or a callback counts only when the carrier's
-answer on the number is clean. Each factor also needs something of the host, and the engine names an
-adapter that is missing when it starts:
+**Add the new factor and keep `carrier_identity_match`**, in the step and in Badge's factors, and keep
+calling `checkCarrier`. A texted code or a callback counts only after the carrier has answered on
+this call that the number on file had no recent SIM change or port. A step without the carrier
+factor cannot ask. The config is accepted all the same, but with the default
+`trustTextCodeWithoutCarrierCheck: false` no caller gets to level 2 that way. Nor does one when your
+own `carrier` adapter does not report SIM changes (`simSwapChecked: false`), whatever the policy
+says: use one that does, or photo ID, which does not depend on the carrier.
+
+Each factor also needs something of the host, and the engine names an adapter that is missing when
+it starts:
 
 - `text_code`: the `messages` and `codes` adapters, the countries in the policy's
   `textCodeCountryCodes`, and calls to `sendTextCode` and `checkTextCode`.
@@ -76,10 +83,15 @@ adapter that is missing when it starts:
 - `photo_id`: the `identity` and `messages` adapters, and calls to `startPhotoId` and
   `applyIdentityOutcome`.
 
+**Run each changed flow once more** with the command above, and look for `flow: completed` at the
+end. Exit code 0 alone says that the config was accepted and the flow ran. The carrier in the
+simulator always reports SIM changes, so check what your own adapter answers too.
+
 **Update when no call is running.** A call that was verified with such a set counts as level 1 as
-soon as this version reads it, also for choosing a PIN. In a flow, the next step that needs level 2
-is refused and the caller has to call again; outside a flow, it can be verified again on the same
-call. Its receipt keeps what was decided at the time.
+soon as this version reads it, also for choosing a PIN and for a step-up token it was given before
+the update. In a flow, the next step that needs level 2 is refused and the caller has to call again;
+outside a flow, it can be verified again on the same call. Its receipt keeps what was decided at the
+time.
 
 PINs chosen before this version stay valid. To have one chosen again, call `resetPin(subjectKey)`;
 the caller picks a new one with `enrolPin` on the next call verified to level 2.
@@ -174,11 +186,11 @@ go through quietly now refuse with a clear error; each is listed below with what
 - **Level 2 needs a step the caller takes, and something they know or photo ID.** `validatePolicy`
   and `validateConfig` refuse a level 2 or level 3 factor set that lacks one of the two, and a
   `badge.verify` step at level 2 whose factors reach no other set, also when the policy itself is
-  right. A carrier match still counts at level 1 and may stand beside the two. `evaluateAssurance`,
-  `authorize`, `enrolPin` and every step's own check hold to the same rule, so a grant given before
-  counts as level 1. The default policy is now `default-2`, without the carrier match; with
-  `defaultConfig()`, where texted codes are off, photo ID is what takes a caller above level 1.
-  "Before you update" above says what to change.
+  right. A carrier match still counts at level 1, and belongs in a step beside a texted code or a
+  callback. `evaluateAssurance`, `authorize`, `enrolPin`, `exchangeStepUpToken` and every step's own
+  check hold to the same rule, so a grant given before counts as level 1. The default policy is now
+  `default-2`, without the carrier match; with `defaultConfig()`, where texted codes are off, photo
+  ID is what takes a caller above level 1. "Before you update" above says what to change.
 - **Such a config is reported in one pass.** The steps are checked even though a factor set was
   refused for one of these two reasons, so the error names the sets and the steps together. Any
   other problem in the policy still leaves the steps for the next check, as before.

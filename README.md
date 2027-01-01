@@ -274,9 +274,10 @@ only the current step's work, and none once the flow has ended. Money movement, 
 access can never go below level 2, whatever a scope is called. Level 2 always needs two
 things: a step the caller takes on the call (a texted code, photo ID or a callback), and something
 about them beyond the number on file (an answer or a PIN they know, or photo ID). A carrier match on
-that number (`carrier_identity_match`) stands for neither, but may stand beside them, and decides
-whether a texted code can be trusted. Pay by link is level 2 by default. There is no configuration
-UI: config and API come first.
+that number (`carrier_identity_match`) stands for neither, but keep it in every step that has a
+texted code or a callback: neither counts until the carrier was asked about the number and answered
+that its SIM was not changed lately, unless the policy trusts one without any answer. Pay by link is
+level 2 by default. There is no configuration UI: config and API come first.
 
 The registry says which modules and adapters the engine has. On a running engine it is
 `engine.registry`. Where none runs, such as the service that saves configs, build one with the names
