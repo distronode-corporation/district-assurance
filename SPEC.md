@@ -293,8 +293,11 @@ later, lower score lifts nothing, and a taint or a new verification does not res
 verification finishes at level 1 at most. A band applies at once: in the score's own write, the
 level and the grant are lowered to what the last verification's counted methods reach under the
 band (re-judged under the policy only when a method stops counting), and a grant lowered to 0 is
-dropped. A score never raises a level, never counts as a factor, and without a score there is no
-cap. The score is not stored: the call record keeps the band, the ledger the vendor and the band.
+dropped. A score that puts `entry.open` out of reach also withdraws the access grants that may still
+be acted on (section 17, step 5), and a step-up token above the level that is left is no longer
+exchanged (`not_authorized`). A score never raises a level, never counts as a factor, and without a
+score there is no cap. The score is not stored: the call record keeps the band, the ledger the
+vendor and the band.
 The receipt keeps neither, and a call a band holds below what its counted methods reach shows on
 its receipt the level it holds with only the methods that support it (those in a policy set at
 that level or below that the call passed in full), so it reads exactly like a call that honestly
@@ -1940,7 +1943,7 @@ it.
 | `payments.unmatched` | a settlement whose link the ledger does not show, or whose status is not paid, failed or expired |
 | `consents` | `consent.recorded`, `{yes, no}` by `purpose` |
 | `lockouts` | `verification.locked` |
-| `access.issued`, `.refused`, `.revoked` | `access.issued`, `access.refused` and `access.revoked` (a controller asked to withdraw a grant after a taint, section 17, step 5), as Gate writes them |
+| `access.issued`, `.refused`, `.revoked` | `access.issued`, `access.refused` and `access.revoked` (a controller asked to withdraw a grant after a taint or a synthetic voice score, section 17, step 5), as Gate writes them; a grant asked for more than once counts once in `.revoked` |
 
 The report also names `workspaceId`, `month`, `timeZone` and `ledger` (the seq and hash of the
 last entry read, or of the base when the ledger was pruned to its head: the point the report covers
@@ -2766,10 +2769,20 @@ receipt never verifies as an access grant. A host's module can never take a buil
    idempotencyKey})` (key `[workspaceId, callId, grantId, "revoke"]`), once, recording
    `access.revoked` `{grantId, outcome: "revoked" | "failed"}`; a taint whose ledger append then
    fails still asks, and `markUntrusted` throws that failure after. A controller without `revoke` is
-   asked nothing and the grant runs to its expiry. A grant already delivered and acted on cannot be
-   pulled back: a door that opened stays opened, and `revoke` only stops what has not happened yet
-   (an access code not yet redeemed, a credential not yet used). A config changed by another
-   process is seen at its next write, not here.
+   asked nothing and the grant runs to its expiry. The controllers of several grants are asked at
+   the same time and each answer is recorded when it comes, so a slow one neither keeps a code at
+   another one alive nor holds its answer back. The same goes for a synthetic voice score (section 4)
+   that puts `entry.open` out of reach of what the call was verified with: its own write records
+   `access.level_lowered` with the same fields for each such grant, and the controllers are asked in
+   the same way; a later score asks again only when the call was verified again since and has lost
+   the door again. The first score under which a spoken answer
+   stops counting does so for the grants that rested on one, whichever account was named since.
+   A grant that was `reserved` at that moment, at its door, is asked for once more after step 6
+   recorded `delivered` or `unknown` (key `[workspaceId, callId, grantId, "revoke_after_unlock"]`,
+   with an `access.revoked` of its own), because the first request may have come before the door had
+   it. A grant already delivered and acted on cannot be pulled back: a door that opened stays
+   opened, and `revoke` only stops what has not happened yet (an access code not yet redeemed, a
+   credential not yet used). A config changed by another process is seen at its next write, not here.
 6. **Record the answer**, in the engine's write: `delivered` (with `confirmed` when the controller
    reported the door moved), `refused` (the controller certainly did not act; its reason as a short
    code), or `unknown` (reason `answer_lost`) when the call threw or timed out, and (reason
@@ -2777,7 +2790,10 @@ receipt never verifies as an access grant. A host's module can never take a buil
    boolean `confirmed` nor a refusal with a string `reason`: such an answer does not say the door
    stayed shut. A grant settled
    meanwhile stays as it is. `grantAccess` returns what the call holds. A failure to write the
-   answer is thrown as it is; the grant then settles as stale (step 1). Every outcome entry carries
+   answer is thrown as it is; the grant then settles as stale (step 1). When the grant is asked for
+   once more (step 5), `grantAccess` answers after the controller did, bounded by the controller's
+   timeout, and throws when that answer could not be written: the door's own answer is saved by then
+   (`accessGrants` gives it), and the grant is never sent again. Every outcome entry carries
    `grantId`, `digest` and `kid`, never the grant or its signature. A fresh request after `unknown`
    is a new grant.
 
@@ -2919,8 +2935,9 @@ else. The loopback address, over HTTP or HTTPS, only with `allowLoopbackForTests
 tests and never for production. `apiKey` is 1 to 500 printable characters with no spaces.
 
 A momentary unlock that opened its door has nothing to revoke (ADR-22). A controller that can
-withdraw a grant not yet acted on offers the optional `revoke`, which the engine calls only when a
-call is tainted (step 5); one-time codes have it, below.
+withdraw a grant not yet acted on offers the optional `revoke`, which the engine calls only
+after a taint or a synthetic voice score (step 5), by the grant's id and never for another grant at
+the same door; one-time codes have it, below.
 
 **One-time access codes** (`src/gate/codes.ts`), for a door whose controller cannot be called
 live: `accessCodes({key, signer, store, ledger, messages, limits, maxWrongGuesses?, clock?, newCode?})`.
@@ -3106,7 +3123,8 @@ for a bad token; a write that fails is thrown as it is.
 - Each of these uses the token up (`refused`, `stepup.refused` with `digest` and `reason`):
   `tainted` (the call was tainted since, at any time before the exchange); `not_authorized` (a
   new verification is running on the call, or the call has not ended and its verification grant
-  is no longer the token's: verified again, or dropped; or the end of the call refused it, above;
+  is no longer the token's: verified again, dropped, or lowered by a synthetic voice score; or the
+  end of the call refused it, above;
   or a version up to 1.0.0 issued it for factors that lack what level 2 needs, section 4);
   `expired`; `mismatch` (another `audience`, a subject whose `stepUpSubject` is not the
   token's `sub`, or another nonce, compared in constant time). So anyone who holds the token can

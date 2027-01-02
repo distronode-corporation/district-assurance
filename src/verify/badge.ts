@@ -710,6 +710,13 @@ export function heldToMethods(record: CallRecord, level: AssuranceLevel): Assura
   return level >= 2 && missingForLevelTwo(lastMethods) !== null ? 1 : level;
 }
 
+/** Whether the methods of the call's last verification reach a scope only with its spoken answer. */
+export function restsOnSpokenAnswer(policy: VerificationPolicy, record: CallRecord, scope: string, at: string): boolean {
+  const { lastMethods, carrier } = record.modules[BADGE] as unknown as BadgeSlice;
+  const rest = lastMethods.filter((kind) => countsUnder(kind, "spoken_off"));
+  return rest.length < lastMethods.length && !scopesForLevel(policy, evaluateAssurance(policy, rest.map((kind) => ({ kind, passed: true, at })), carrier).level).includes(scope);
+}
+
 /** The level a call's grant counts for today: its own, under the attestation cap in force, held to its methods (`heldToMethods`). */
 export function grantLevel(policy: VerificationPolicy, record: CallRecord, grant: Grant): AssuranceLevel {
   return heldToMethods(record, capCallLevel(policy, grant.level, record));
@@ -1297,8 +1304,12 @@ export async function applyIdentityOutcome(rt: EngineRuntime, outcome: IdentityO
  * above the first threshold `spoken_knowledge` stops counting, above the second the call is held to
  * level 1, and a level or grant already issued is lowered at once. The ledger gets the vendor and
  * the band, never the score.
+ *
+ * `onLowered` runs inside the write, once its entries are queued, with whether this score put a
+ * scope out of the call's reach that the last verification's methods reached before it, and whether
+ * it is the first under which a spoken answer stops counting.
  */
-export async function reportSyntheticVoice(rt: EngineRuntime, callId: string, input: { score: number; vendor: string }): Promise<void> {
+export async function reportSyntheticVoice(rt: EngineRuntime, callId: string, input: { score: number; vendor: string }, onLowered: (draft: CallDraft, lost: (scope: string) => boolean, spokenOff: boolean) => void): Promise<void> {
   // Read the input once, before any wait, so a caller changing it during the update cannot split
   // the vendor whose thresholds set the band from the vendor the ledger names.
   if (!isObject(input)) throw new EngineError("invalid_input", "a synthetic voice report is { score and vendor }");
@@ -1312,13 +1323,18 @@ export async function reportSyntheticVoice(rt: EngineRuntime, callId: string, in
   const band: SyntheticVoiceBand = score > thresholds.levelOneAbove ? "level_1" : score > thresholds.spokenKnowledgeAbove ? "spoken_off" : "clear";
   await rt.update(callId, (draft) => {
     const s = draft.slice<BadgeSlice>(BADGE);
-    const highest = higherBand(bandOf(draft.record.state), band);
-    // What the last verification reaches without the factors the band stops counting. Its other
-    // methods are judged again only when one was dropped, so a score never moves a level otherwise.
-    const kept = s.lastMethods.filter((kind) => countsUnder(kind, highest));
-    const reached = kept.length === s.lastMethods.length ? 3 : evaluateAssurance(rt.policy, kept.map((kind) => ({ kind, passed: true, at: rt.now() })), s.carrier).level;
-    const ceiling = heldLevel(reached, highest);
-    draft.apply({ type: "synthetic_voice_scored", band, ceiling, scopes: scopesForLevel(rt.policy, ceiling) });
+    const before = bandOf(draft.record.state);
+    const highest = higherBand(before, band);
+    // What the last verification reaches without the factors a band stops counting, held to it. Its
+    // other methods are judged again only when one was dropped, so a score never moves a level otherwise.
+    const under = (b: SyntheticVoiceBand) => {
+      const kept = s.lastMethods.filter((kind) => countsUnder(kind, b));
+      const reached = kept.length === s.lastMethods.length ? 3 : evaluateAssurance(rt.policy, kept.map((kind) => ({ kind, passed: true, at: rt.now() })), s.carrier).level;
+      return { kept, ceiling: heldLevel(reached, b) };
+    };
+    const { kept, ceiling } = under(highest);
+    const scopes = scopesForLevel(rt.policy, ceiling);
+    draft.apply({ type: "synthetic_voice_scored", band, ceiling, scopes });
     // Held below what the last verification's methods reach: the receipt shows only those that support the level it shows.
     // Only the methods the band still counts, as a verification finished under the band would list:
     // when the level drops, and also when it stays but the band stopped counting one of them.
@@ -1326,6 +1342,8 @@ export async function reportSyntheticVoice(rt: EngineRuntime, callId: string, in
       s.receiptMethods = supportingMethods(rt.policy, kept, draft.record.state.level);
     }
     draft.emit("verification.synthetic_voice", "system", { vendor, band });
+    const reachable = scopesForLevel(rt.policy, under(before).ceiling);
+    onLowered(draft, (scope) => reachable.includes(scope) && !scopes.includes(scope), before === "clear" && highest !== "clear");
   });
 }
 

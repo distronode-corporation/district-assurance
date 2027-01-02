@@ -647,6 +647,18 @@ describe("step-up: the end of the call", () => {
     }
   });
 
+  it("refuses a token whose call a synthetic voice score held to level 1 since, before and after the call ends", async () => {
+    for (const end of [false, true]) {
+      const t = stepUpSetup({ patch: (c) => Object.assign(c.modules.badge!.settings as object, { syntheticVoice: { acme: { spokenKnowledgeAbove: 0.5, levelOneAbove: 0.8 } } }) });
+      const callId = await webVerified(t, null);
+      const { token } = await t.engine.issueStepUpToken(callId, { nonce: NONCE, site: "portal" });
+      await t.engine.reportSyntheticVoice(callId, { score: 0.95, vendor: "acme" });
+      assert.equal(await t.engine.authorize(callId, "entry.sign_in"), false);
+      if (end) await t.engine.endCall(callId);
+      assert.deepEqual(await t.engine.exchangeStepUpToken(token, portal), { ok: false, reason: "not_authorized" }, `ended: ${end}`);
+    }
+  });
+
   it("G: lists the call's tokens on the receipt as they stood at the end, still at version 1", async () => {
     const t = endSetup();
     const { callId } = await issued(t);
