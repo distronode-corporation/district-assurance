@@ -556,12 +556,8 @@ export class Engine {
     source = untrustedLabel(source);
     // A grant that may still be acted on when the taint lands is written down with it, and its
     // controller is asked to withdraw it where it can (Gate, SPEC.md section 17).
-    let tainted: gate.AccessRecord[] = [];
-    // A write saved whose ledger flush then failed still asks for the revokes: the taint stands
-    // either way, and the controllers hear of it once. The write's error is thrown after.
-    let failure: { error: unknown } | null = null;
-    try {
-      await this.#update(callId, (draft) => {
+    await this.#withdrawing(callId, (live) =>
+      this.#update(callId, (draft) => {
         draft.apply({ type: "untrusted_content", source });
         for (const module of this.registry.list()) {
           const name = module.manifest.name;
@@ -569,12 +565,27 @@ export class Engine {
           if (module.onUntrusted !== undefined && slice !== undefined) draft.record.modules[name] = module.onUntrusted(slice);
         }
         draft.emit("session.tainted", "code", { source });
-        tainted = gate.noteTaintedGrants(this.#rt, draft);
-      });
+        live(gate.noteTaintedGrants(this.#rt, draft));
+      }),
+    );
+  }
+
+  /**
+   * Makes a change that may leave access grants live which the call would not get any more: `live`
+   * takes them, from inside the change's write, and their controllers are asked to withdraw them
+   * after it, once.
+   */
+  async #withdrawing(callId: string, change: (live: (grants: gate.AccessRecord[]) => void) => Promise<void>): Promise<void> {
+    let grants: gate.AccessRecord[] = [];
+    // A write saved whose ledger flush then failed still asks for the revokes: the change stands
+    // either way, and the controllers hear of it once. The write's error is thrown after.
+    let failure: { error: unknown } | null = null;
+    try {
+      await change((live) => (grants = live));
     } catch (error) {
       failure = { error };
     }
-    await gate.revokeTainted(this.#rt, callId, tainted);
+    await gate.revokeTainted(this.#rt, callId, grants);
     if (failure !== null) throw failure.error;
   }
 
@@ -1156,7 +1167,15 @@ export class Engine {
    * ledger keeps the vendor and the band, never the score; the receipt keeps neither.
    */
   reportSyntheticVoice(callId: string, input: { score: number; vendor: string }): Promise<void> {
-    return badge.reportSyntheticVoice(this.#rt, callId, input);
+    // A score can put doors out of the call's reach. A grant that may still be acted on then is
+    // written down with the score and withdrawn where it can be, as after a taint (Gate). So is one
+    // that rested on a spoken answer once those stop counting, whichever account was named since.
+    return this.#withdrawing(callId, (live) =>
+      badge.reportSyntheticVoice(this.#rt, callId, input, (draft, lost, spokenOff) => {
+        const all = lost(gate.ENTRY_SCOPE);
+        live(all || spokenOff ? gate.noteTaintedGrants(this.#rt, draft, "access.level_lowered", (g) => all || g.spoken === true) : []);
+      }),
+    );
   }
 
   // ---- Dossier (file) ----------------------------------------------------------------------

@@ -50,8 +50,8 @@ export interface MonthlyReport {
   /** `verification.locked` entries (VER-1), once Badge writes them. */
   lockouts: number;
   /**
-   * Access grants (GAT-1) by the events Gate writes: `access.issued` and `access.refused`, and
-   * `access.revoked` once Gate has a revocation (it has none yet).
+   * Access grants (GAT-1) by the events Gate writes: `access.issued`, `access.refused` and
+   * `access.revoked`. A controller can be asked for one grant more than once: it counts once here.
    */
   access: { issued: number; refused: number; revoked: number };
   /** Entries in the month with no workspace in their `eventId`: reported here, never counted above. */
@@ -200,6 +200,8 @@ export async function monthlyReport(input: { ledger: AuditLedger; workspaceId: s
   // `__proto__` is counted like any other and never reaches an inherited property.
   const consents = new Map<string, { yes: number; no: number }>();
   const links = new Map<string, { amountMinor: number; currency: string }>();
+  // The grants a controller was asked to withdraw this month, by call and grant: each counts once.
+  const withdrawn = new Set<string>();
   const linkKey = (entry: AuditEntry): string => JSON.stringify([entry.callId, entry.detail.paymentId]);
   for (const entry of entries) {
     const month = monthOf(entry.at);
@@ -273,10 +275,11 @@ export async function monthlyReport(input: { ledger: AuditLedger; workspaceId: s
         report.access.refused++;
         break;
       case "access.revoked":
-        report.access.revoked++;
+        withdrawn.add(JSON.stringify([entry.callId, d.grantId]));
         break;
     }
   }
+  report.access.revoked = withdrawn.size;
   report.verifications.byLevel = sorted(report.verifications.byLevel);
   for (const t of [report.payments.sent, report.payments.paid, report.payments.failed, report.payments.expired]) t.totals = sorted(t.totals);
   report.consents = Object.fromEntries([...consents.keys()].sort().map((k) => [k, consents.get(k)!]));

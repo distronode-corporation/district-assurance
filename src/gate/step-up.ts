@@ -273,7 +273,7 @@ export function settleStepUpInFlight(draft: CallDraft): void {
     if (t.status === "reserved") {
       t.status = "failed";
       draft.emit("stepup.failed", "system", { tokenId: t.tokenId, reason: "call_ended" });
-    } else if (t.status === "issued" && (state.tainted || state.phase === "verifying" || state.grant?.grantId !== t.verificationGrantId || heldToMethods(draft.record, t.level) < t.level)) {
+    } else if (t.status === "issued" && (state.tainted || state.phase === "verifying" || state.grant?.grantId !== t.verificationGrantId || state.grant.level < t.level || heldToMethods(draft.record, t.level) < t.level)) {
       const reason = state.tainted ? "tainted" : "not_authorized";
       t.status = "refused";
       t.refusedAtEnd = reason;
@@ -397,9 +397,9 @@ export async function exchangeStepUpToken(rt: EngineRuntime, token: unknown, exp
       const state = draft.record.state;
       const reason = state.tainted
         ? "tainted"
-        : // A new verification running (maybe for another account), or a grant that changed: no longer the token's.
+        : // A new verification running (maybe for another account), or a grant that changed or was lowered (a synthetic voice score): no longer the token's.
           // Or a token an earlier version issued for factors that are not level 2 today, also once its call ended.
-          state.phase === "verifying" || (state.phase !== "ended" && state.grant?.grantId !== record.verificationGrantId) || heldToMethods(draft.record, record.level) < record.level
+          state.phase === "verifying" || (state.phase !== "ended" && (state.grant?.grantId !== record.verificationGrantId || state.grant.level < record.level)) || heldToMethods(draft.record, record.level) < record.level
           ? "not_authorized"
           : Date.parse(record.expiresAt) <= Date.parse(rt.now())
             ? "expired"

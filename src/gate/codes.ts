@@ -207,7 +207,7 @@ export function accessCodes(options: AccessCodeOptions): AccessCodes {
 interface Pending {
   engine: AccessCodeHost;
   callId: string;
-  /** The codes this issue may store, drawn and checked before the engine reserved anything. */
+  /** The codes still to be stored, drawn and checked before the engine reserved anything. */
   candidates: string[];
 }
 
@@ -363,8 +363,10 @@ export class AccessCodes {
     }
     let code: string | null = null;
     let digest = "";
-    for (const candidate of pending.candidates) {
-      if (code !== null) break;
+    // Each candidate is used once, for this grant only. An `issue` can go on after its text, while its
+    // grant is asked for back, and another one of the same call may then begin: it gets another code.
+    while (code === null && pending.candidates.length > 0) {
+      const candidate = pending.candidates.shift()!;
       const entry: AccessCodeEntry = { workspaceId: body.workspaceId, digest: accessCodeDigest(this.#options.key, body, candidate), grantId: body.grantId, callId: pending.callId, body, misses: 0 };
       if (await this.#options.store.put(entry, now)) [code, digest] = [candidate, entry.digest];
     }
@@ -410,7 +412,7 @@ export class AccessCodes {
   async #callOf(body: AccessGrantBody): Promise<Pending | null> {
     const digest = accessGrantDigest(body);
     for (const pending of this.#pending) {
-      if (pending.engine.workspaceId !== body.workspaceId) continue;
+      if (pending.engine.workspaceId !== body.workspaceId || pending.candidates.length === 0) continue;
       const grants = await pending.engine.accessGrants(pending.callId);
       if (grants.some((g) => g.grantId === body.grantId && g.status === "reserved" && g.digest === digest)) return pending;
     }

@@ -863,9 +863,13 @@ export interface AccessController {
   unlock(input: { grant: SignedAccessGrant; target: string; idempotencyKey: string }): Promise<UnlockResult>;
   /**
    * Optional: withdraws a grant sent earlier that the door has not acted on yet (a code not yet
-   * redeemed, a credential not yet used). The engine asks once, when a call is tainted while one
-   * of its grants may still be acted on (SPEC.md, section 17). A door that already opened cannot
-   * be closed again by this: what was delivered and used stays done. A throw is recorded as failed.
+   * redeemed, a credential not yet used), this one and no other at the same door. The engine asks
+   * once, when a call is tainted, or a synthetic voice score puts its doors out of reach, while one
+   * of its grants may still be acted on. When `unlock` had not answered yet then, it asks once more
+   * after the answer, with another idempotency key: a grant that is gone already is no error
+   * (SPEC.md, section 17). A door that already opened cannot be closed again by this: what was
+   * delivered and used stays done. A throw is recorded as failed. The engine waits for the answer
+   * with no limit of its own, in `grantAccess` too, so give the request a timeout, as in `unlock`.
    */
   revoke?(input: { grant: AccessGrantBody; target: string; callId: string; idempotencyKey: string }): Promise<void>;
   /**
