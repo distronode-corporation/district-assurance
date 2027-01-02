@@ -218,6 +218,9 @@ describe("monthly report", () => {
     const report = await monthlyReport({ ledger, workspaceId: "ws_test", month: "2026-01" });
     assert.equal(report.lockouts, 2);
     assert.deepEqual(report.access, { issued: 2, refused: 1, revoked: 1 });
+    // A grant asked for at once and again after its door's answer has two entries, and is one grant.
+    for (const [grantId, outcome] of [["acc_1", "revoked"], ["acc_1", "failed"], ["acc_2", "revoked"]] as const) await add("access.revoked", { grantId, outcome });
+    assert.equal((await monthlyReport({ ledger, workspaceId: "ws_test", month: "2026-01" })).access.revoked, 3);
     assert.equal(report.payments.unmatched, 4);
     assert.deepEqual(report.payments.sent, { count: 1, totals: { cad: 500 } }, "a settlement never counts as sent");
     assert.equal(report.payments.paid.count, 0);

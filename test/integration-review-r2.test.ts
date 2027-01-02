@@ -264,21 +264,23 @@ describe("L1 review round 2: a taint while a grant is in flight (T3)", () => {
     await atDoor;
     await w.engine.markUntrusted(callId, "webhook_reply");
     release();
-    assert.equal((await granted).status, "delivered", "a grant already on its way is not pulled back");
+    assert.equal((await granted).status, "delivered");
     return { w, callId };
   }
 
-  it("ledgers the taint against the grant and asks a controller that can to withdraw it, once", async () => {
+  it("ledgers the taint against the grant and asks a controller that can to withdraw it, at once and after the door's answer", async () => {
     const door = new RevocableDoor();
     const { w, callId } = await taintInFlight(door);
     assert.deepEqual((await w.events("access.tainted")).map((e) => [e.detail.grantId, e.detail.status, e.detail.revocable]), [["acc_1", "reserved", true]]);
-    assert.deepEqual(door.revoked, [{ grantId: "acc_1", callId, idempotencyKey: JSON.stringify(["ws_test", callId, "acc_1", "revoke"]) }]);
-    assert.deepEqual((await w.events("access.revoked")).map((e) => e.detail), [{ grantId: "acc_1", outcome: "revoked" }]);
+    const asked = (request: string) => ({ grantId: "acc_1", callId, idempotencyKey: JSON.stringify(["ws_test", callId, "acc_1", request]) });
+    assert.deepEqual(door.revoked, [asked("revoke"), asked("revoke_after_unlock")]);
+    const revoked = { grantId: "acc_1", outcome: "revoked" };
+    assert.deepEqual((await w.events("access.revoked")).map((e) => e.detail), [revoked, revoked]);
     // A revoke that fails is recorded as failed; the taint stands.
     const failing = new RevocableDoor();
     failing.failRevoke = true;
     const second = await taintInFlight(failing);
-    assert.deepEqual((await second.w.events("access.revoked")).map((e) => e.detail.outcome), ["failed"]);
+    assert.deepEqual((await second.w.events("access.revoked")).map((e) => e.detail.outcome), ["failed", "failed"]);
     assert.equal(await second.w.engine.authorize(second.callId, "entry.open"), false);
   });
 

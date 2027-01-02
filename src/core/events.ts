@@ -67,6 +67,7 @@ export const ENGINE_EVENTS = [
   "access.failed",
   "access.code_spent",
   "access.tainted",
+  "access.level_lowered",
   "access.revoked",
   "stepup.issued",
   "stepup.exchanged",

@@ -17,6 +17,13 @@ heading, and uses it as the GitHub release's text, with a link back here
 
 ## [Unreleased]
 
+## [1.1.0] - 2027-01-02
+
+Level 2, the level for payments and doors, now asks for a step the caller takes on the call. Some
+configs need a small change before you update; the first part below says which and how. New in this
+version: charging a card on file (off by default), read-only views of a call's payments and texted
+codes, export and deletion of uploaded documents, and a demo server that can be hosted.
+
 ### Before you update
 
 This version holds a safety fix, and because of it an engine may refuse a config that 1.0.0
@@ -29,7 +36,8 @@ doors, is made of. It no longer can. Level 2 and above now always need both of t
 2. Something about the caller beyond the number on file: what they know (keypad, PIN, a spoken
    answer or a factor of your own), or photo ID.
 
-So two kinds of factor sets are refused:
+A carrier match still counts at level 1 and still goes beside a texted code or a callback. So two
+kinds of factor sets are refused:
 
 - **Something the caller knows and a carrier match.** For example
   `["keypad_knowledge", "carrier_identity_match"]` becomes `["keypad_knowledge", "text_code"]`.
@@ -67,11 +75,11 @@ gives the same list.
 
 **Add the new factor and keep `carrier_identity_match`**, in the step and in Badge's factors, and keep
 calling `checkCarrier`. A texted code or a callback counts only after the carrier has answered on
-this call that the number on file had no recent SIM change or port. A step without the carrier
-factor cannot ask. The config is accepted all the same, but with the default
-`trustTextCodeWithoutCarrierCheck: false` no caller gets to level 2 that way. Nor does one when your
-own `carrier` adapter does not report SIM changes (`simSwapChecked: false`), whatever the policy
-says: use one that does, or photo ID, which does not depend on the carrier.
+this call that the number on file had no recent SIM change or port, and a step without the carrier
+factor cannot ask. With the default `trustTextCodeWithoutCarrierCheck: false`, no caller gets to
+level 2 that way. Nor does one when your own `carrier` adapter does not report SIM changes
+(`simSwapChecked: false`), whatever the policy says: use one that does, or photo ID, which does not
+depend on the carrier.
 
 Each factor also needs something of the host, and the engine names an adapter that is missing when
 it starts:
@@ -96,279 +104,100 @@ time.
 PINs chosen before this version stay valid. To have one chosen again, call `resetPin(subjectKey)`;
 the caller picks a new one with `enrolPin` on the next call verified to level 2.
 
-### What is new
-
-The reference server can now be tried outside this machine: in a container, behind a public name
-and TLS, and behind a reverse proxy. Each of these is opt-in, and nothing changes for someone who
-runs it locally.
-
-A host can now charge a card the business already holds, for a caller verified to level 2 or
-higher and only for the amount the caller heard and confirmed. It is off unless a host turns it
-on, and the package ships no real provider adapter for it, so nothing changes for anyone who does
-not bring one.
-
-Key handling, subject requests and the ledger's reports are tightened. A few calls that used to
-go through quietly now refuse with a clear error; each is listed below with what to change.
-
 ### Added
 
-- **The factors that count as a step the caller takes.** `CALLER_STEP_FACTORS` lists them
-  (`text_code`, `photo_id`, `callback`), for a dashboard that offers factor sets.
-  `NON_KNOWLEDGE_FACTORS` keeps its value and its meaning.
-- **A code for each kind of refused factor set.** `policy.factor_set_caller_step` names a set that
-  has a carrier match and no step the caller takes, `policy.factor_set_knowledge_or_photo_id` one
-  that is all about the number on file. The `accepted` value of each lists the factors that repair
-  the set.
-- **A bind address for the reference server.** `HOST` sets the address `npm run ui` and
-  `npm run serve` listen on, still `127.0.0.1` by default; `0.0.0.0` is what a container needs.
-  Anything but loopback prints a warning that the server is a demo, not hardened for production
-  (#195).
-- **Public origins for the demo UI.** `PUBLIC_ORIGINS` (or `publicOrigins` on
-  `createReferenceServer`) lists the exact `scheme://host[:port]` origins the page is served on.
-  A request with one of their Hosts is served, any other is still refused, and there is no
-  wildcard. A run is started or stepped only from the listed origin, so the page works behind TLS
-  without trusting a forwarded header (#196, #197).
-- **A trusted proxy for the rate limit.** `TRUST_PROXY_ADDRESSES` or `TRUST_PROXY_HOPS` (or
-  `trustProxy`) lets the rate limit and the request log take the visitor's address from
-  `X-Forwarded-For`, read only from the proxies named. Without it the header is never read, as
-  before (#198).
-- **A container image for the demo.** `examples/reference-server/Dockerfile` runs the demo UI on
-  fake adapters as a non-root user, with no install, no build step and no secret, and the reference
-  server's README has a "Hosting the reference server" section (#199).
-- **A request log for the demo UI.** `npm run ui` now writes the same JSON line per answered
-  request as `npm run serve`, so a host has an access log from the app. Its `time` is the wall
-  clock's, not the demo's fixed clock (#208).
-- **Charging a card on file, off by default.** `engine.chargeSavedCard(callId, request)` charges
-  the subject's saved card through a new `savedCards` adapter, only while Paylink's new
-  `savedCardCharges` setting is `true` and the policy lists the new `payment.saved_card` scope
-  (exported as `SAVED_CARD_SCOPE`), which can never be set below level 2. It needs the same confirmed amount read-back as a payment
-  link, runs outside a flow, and never sees the card: the adapter gets the subject key, the amount
-  and an idempotency key. A charge is sent once. An answer that is lost or cannot be read is
-  recorded as `unknown`, never as charged, and no other charge or payment link is taken on that
-  call after it; a charge that could not be sent within 60 seconds is never sent. The receipt
-  lists each charge with `method: "saved_card"`, and the ledger has five new `payment.card_*`
-  entries. `FakeSavedCards` in `district-assurance/testing` stands in for a
-  real adapter in tests.
-
-- **Durable stores for the reference server, opt-in.** `STORE_DIR` gives `npm run ui` and
-  `npm run serve` a directory that keeps the ledger, the subjects and the confirmed records across
-  a restart, in SQLite. At start the server checks that the directory is an absolute path that
-  exists, owner-only, writable and on a filesystem with hard links, and stops with the reason if
-  not, so a `STORE_DIR` on a read-only filesystem fails at once rather than at the first write. The
-  checks cannot tell whether the storage outlives the container: give it a persistent volume. The
-  image has an empty owner-only `/data` to mount one on (#203).
-
-- **A published demo image.** Each release now builds the reference server's image from the
-  tagged commit and pushes it to `ghcr.io/distronode-corporation/district-assurance-demo:X.Y.Z`,
-  with BuildKit's SBOM and provenance in it and a Sigstore-signed provenance attestation on its
-  digest, so a host can pull a pinned digest and check it with `gh attestation verify`. A dry
-  run builds the image and pushes nothing (#201).
-
-- **Uploaded documents go with their subject.** A host that takes uploads can give the engine
-  its `DocumentStore` as the new `documents` adapter. A subject's export then lists the documents
-  uploaded to their records (never the bytes), and an erasure deletes them along with those
-  records' upload links. The store needs `listRecordDocuments` and `deleteRecordDocuments`, which
-  `MemoryDocumentStore` has; the engine is not built with a store that lacks them.
-- **Read-only views of a call's payments and texted code.** `engine.payments(callId)` answers
-  the call's payment links and saved-card charges with their status, the amount read back and
-  whether it was confirmed, and the channel chosen for the next link, as a copy and never with
-  the number or address a link went to. `engine.textCodeStatus(callId)` answers `none`, `refused`
-  or `held`, so a host's own code can stop instead of asking for a code that was never texted.
-  A host that read these from its session store can switch to them: the store's record shape is
-  not part of the public API.
-- **Help for the simulator.** `district-assurance --help` (or `-h`) prints the usage, the built-in
-  scripts and the exit codes, and exits 0 instead of 2 (#232).
-- **A sample config to start from.** `examples/flows/deposit.json` is a small FlowConfig with one
-  flow, and the Quick start's `npm run simulate` line now runs on it as written (#233).
+- **Charging a card on file, off by default.** `engine.chargeSavedCard(callId, request)` charges a
+  card the business already holds, for a caller verified to level 2 or higher and only for the amount
+  the caller heard and confirmed. It needs a `savedCards` adapter of your own, Paylink's
+  `savedCardCharges` setting and the new `payment.saved_card` scope in the policy. The engine never
+  sees the card. A charge is sent once; an answer that is lost is recorded as `unknown`, never as
+  charged, and nothing more is charged on that call after it. `FakeSavedCards` in
+  `district-assurance/testing` stands in for the adapter in tests.
+- **Read-only views of a call's payments and texted code.** `engine.payments(callId)` gives the
+  payment links and saved-card charges with their status and the amount read back.
+  `engine.textCodeStatus(callId)` answers `none`, `refused` or `held`.
+- **Uploaded documents go with their subject.** Give the engine your `DocumentStore` as the new
+  `documents` adapter, and a subject's export lists their uploaded documents (never the bytes) and an
+  erasure deletes them. The store needs `listRecordDocuments` and `deleteRecordDocuments`.
+- **The factors that count as a step the caller takes.** `CALLER_STEP_FACTORS` lists them, for a
+  dashboard that offers factor sets. Two new problem codes, `policy.factor_set_caller_step` and
+  `policy.factor_set_knowledge_or_photo_id`, name what a refused set lacks and the factors that
+  repair it.
+- **Help and a sample for the simulator.** `district-assurance --help` prints the usage, and
+  `examples/flows/deposit.json` is a small config to start from (#232, #233).
+- **A demo server you can host.** The reference server takes a bind address (`HOST`), public origins
+  (`PUBLIC_ORIGINS`), a proxy to take the visitor's address from (`TRUST_PROXY_ADDRESSES` or
+  `TRUST_PROXY_HOPS`) and a directory that keeps its data across restarts (`STORE_DIR`). Its README
+  says how, and each release publishes its image at
+  `ghcr.io/distronode-corporation/district-assurance-demo`. It stays a demo: it runs on fake adapters
+  (#195 to #203, #208).
 
 ### Changed
 
 - **Level 2 needs a step the caller takes, and something they know or photo ID.** `validatePolicy`
   and `validateConfig` refuse a level 2 or level 3 factor set that lacks one of the two, and a
-  `badge.verify` step at level 2 whose factors reach no other set, also when the policy itself is
-  right. A carrier match still counts at level 1, and belongs in a step beside a texted code or a
-  callback. `evaluateAssurance`, `authorize`, `enrolPin`, `exchangeStepUpToken` and every step's own
-  check hold to the same rule, so a grant given before counts as level 1. The default policy is now
-  `default-2`, without the carrier match; with `defaultConfig()`, where texted codes are off, photo
-  ID is what takes a caller above level 1. "Before you update" above says what to change.
-- **Such a config is reported in one pass.** The steps are checked even though a factor set was
-  refused for one of these two reasons, so the error names the sets and the steps together. Any
-  other problem in the policy still leaves the steps for the next check, as before.
-- **The demo asks for a texted code.** The reference server's deposits and door use it for level 2,
-  beside the carrier check, and `npm run demo` shows it as a step of its own.
-- **The demo UI stops at a full ledger.** A ledger kept in `STORE_DIR` grows over restarts. Once it
-  holds 200,000 entries, the demo starts no new call and answers `429` (`demo_full`), as it does
-  after 5,000 calls, which write fewer entries than that. Give it a new directory then.
-- **Checks on `main` run on Linux and Windows.** Pull requests, the merge queue and releases still
-  run on macOS too.
-- **The README shows the OpenSSF Baseline badge.** It sits right after the OpenSSF Best
-  Practices badge and links to the same project page (#237).
-- **Contributions carry a sign-off, and the security timeline is written down.** Commits in a
-  pull request normally need a Developer Certificate of Origin `Signed-off-by:` line matching
-  their author, checked by a new `dco` workflow; commits Dependabot makes in its own pull
-  requests and GitHub's no-op "Update branch" merges are exempt. CONTRIBUTING.md says how to
-  add or repair one. SECURITY.md now gives the times a report can expect: an acknowledgement
-  within 2 working days, an assessment within 7 days and, for a confirmed vulnerability, a fix
-  or mitigation within 30 days (#239).
-- **The demo UI also answers the address a connection arrived on.** With its port, the IP address
-  the server was reached on counts as this machine's own name, as `127.0.0.1` does, so a container
-  platform's health check by address is answered. A rebound DNS name is still refused.
-- **Hosting notes.** The reference server's README says to run it as one instance, since runs,
-  receipt links and the rate limit live in process memory, and that its receipt signing key is
-  made at each start under the same key id, so a restart invalidates earlier receipts (#202).
-- **`npm run demo:e2e` is local-only, and the docs say why.** It needs a Stripe test secret key,
-  which never goes on a public host, so it has no hosted or container path (#209).
-- **A late saved-card answer survives a failing ledger for a day.** When the end of the call
-  settled a charge `unknown` and its answer is still on its way, `removeCall` keeps the record (for
-  up to a day after the charge was reserved), so the late answer is written with the record and
-  stays in its outbox until `flushLedger` or `flushPending` appends it. Before, a host that removed
-  the record meanwhile could lose the answer if the ledger then failed. An answer more than a day
-  late, after the record was removed, is still appended on its own, with no outbox: a ledger that
-  fails that append fails `chargeSavedCard`, and the answer is kept only by the provider (#212).
-- **The proxy settings, checked behind nginx and Caddy.** The reference server's README records
-  what each `TRUST_PROXY_*` setting counted behind nginx and Caddy, with a forged
-  `X-Forwarded-For`, and recommends `TRUST_PROXY_ADDRESSES` behind a proxy you run, since a hop
-  count lets a client that reaches the port directly choose its own rate-limit window (#206).
-- **The `chargeSavedCard` stub is gone from the pay exports.** It only ever threw
-  `NotImplementedError`; the working entry point is the engine's `chargeSavedCard`. A placeholder
-  is outside the 1.0 promise (ADR-39), so removing it is not a breaking change.
-- **Stripe API version `2026-11-18.endive`.** The package's Stripe adapters
-  (`district-assurance/stripe`) now send `2026-11-18.endive` (was `2026-09-30.endive`), the
-  version stripe 23.2.0 pins; an explicit `apiVersion` of `2026-09-30.endive` is now refused, as a
-  version move may do in a minor release (README.md, "What 1.0 promises"). The reference server's
-  Identity adapter keeps the basil version its recorded run was made on. Stripe's later endive
-  versions are additive only, and the package's Stripe path (Connect onboarding, Checkout on a
-  connected account, expiry and webhook verification) was run against Stripe test mode on the new
-  version before the move. Dependabot proposes stripe updates again (#217, #218).
-- **Development tooling moved off three advisories.** The lockfile now resolves cross-spawn
-  7.1.2, minimatch 11.0.10 and glob 14.0.6 under c8, clearing GHSA-ghv9-86vm-4v8m,
-  GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f, GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4,
-  GHSA-hqmv-qgp3-jx75, GHSA-qxr8-q827-836c and GHSA-c6wh-w8c3-cv3g. minimatch goes to 11.0.10
-  rather than 11.0.8 to avoid GHSA-3924-r96c-gp9w, which covers 11.0.6 to 11.0.9. The package
-  installs none of them, so nothing changes for anyone who uses it (#214).
-- **Development tooling moved to glob 15.0.14 and minimatch 11.0.26.** They replace the versions
-  above under c8, with the packages they depend on, and clear the advisories published since:
-  GHSA-2mvf-44v5-7m6v, GHSA-49wm-jrhm-7jr8, GHSA-69rp-mmxg-f33g, GHSA-c2rc-mfgr-7g6v,
-  GHSA-hp5p-9wvv-f553, GHSA-p9q2-3w37-w9wr, GHSA-ph72-6qx5-m2gq, GHSA-w4g8-mp59-hhc3 and
-  GHSA-x3pc-7mcg-p4r2. The package installs none of them, so nothing changes for anyone who uses it.
-
-- **`createEngine` refuses the published test key.** `TEST_KNOWLEDGE_KEY` from
-  `district-assurance/testing` is now taken only by an engine `createTestEngine` builds. A test
-  that called `createEngine` with it should use `createTestEngine` or a key of its own.
-- **The Stripe client sends the key to Stripe only.** `fetchStripeClient` takes
-  `https://api.stripe.com` as its `apiBase`, and the loopback address only with the new
-  `allowLoopbackForTests` option. A test pointed at a local fake passes that option.
-- **The read-back digest is keyed.** The digest `intakeReadBack` returns, which `confirmIntake`
-  takes back, is now keyed and bound to its call, so it is safe to log. A host that passed the
-  digest from `intakeReadBack` changes nothing; `buildReadBack`'s own digest is unchanged and is
-  not accepted by `confirmIntake`.
-- **Monthly reports check the ledger first.** `monthlyReport` verifies the chain it reads, from the
-  ledger's base to its head, and refuses with `precondition_failed` when it does not verify.
-- **A duress alert with nowhere to go is reported.** `deliverDuressAlerts` refuses with
-  `precondition_failed` for a call that owes a duress alert on an engine without a
-  `duressNotifier`, instead of answering 0. Keep the notifier wired while any subject may still be
-  flagged.
-- **Ledger detail is checked for card numbers in numbers and keys too.** Detail that holds a
-  card number as a number, or as an object key, is now refused as one in a string already was,
-  and so is an integer too large for JavaScript to hold exactly, up to and including 10^19.
-  A host that writes long numeric ids into ledger detail should write them as text that is not a
-  card number, or leave them out.
-- **Only a receipt body verifies as a receipt.** `checkReceipt` and `verifyReceipt` now also
-  require `v` to be `1` and `receiptId`, `callId` and `workspaceId` to be strings, so a document
-  of another shape signed with the receipt key is never read as a receipt.
-  `scripts/verify-receipt.mjs` and the reference server's page answer the same. Every receipt the
-  engine has issued has this shape and still verifies.
-- **The release workflow is stricter about what it runs and reaches.** The benchmark comparison
-  runs an earlier release's code only from a tag that passes `gitsign verify-tag` as made by the
-  release workflow on main. The publish job is set to block network egress except to the hosts the
-  audit logs of earlier publish runs recorded (GitHub, npm's registry, Sigstore and the Actions
-  service) and `release-assets.githubusercontent.com`, which a CI run's log shows `setup-node`
-  downloading Node.js from. Blocking has not run in a real publish yet: the next one is its first.
-  Every release job builds with one exact Node.js version, 24.22.3, instead of the latest 24.x, and
-  CI tests that version and 24.19.0, the oldest one supported. Nothing changes for anyone who uses
-  the package.
+  `badge.verify` step at level 2 whose factors reach no other set. All of them are reported at once.
+  `evaluateAssurance`, `authorize`, `enrolPin` and `exchangeStepUpToken` hold to the same rule. The
+  default policy is now `default-2`, without the carrier match; with `defaultConfig()`, where texted
+  codes are off, photo ID is what takes a caller above level 1.
+- **Amounts follow the decimals Stripe charges in.** An amount the currency does not allow is
+  refused: ISK, HUF, TWD and UGX amounts must end in 00, and BHD, JOD, KWD, OMR and TND amounts in 0.
+  A currency whose decimals the engine does not know is refused too. An amount read back before the
+  update has to be read back again: the engine answers `precondition_failed` until
+  `readBackPayment` has run. SPEC.md, section 14, has the list (#240).
+- **Stripe API version `2026-11-18.endive`.** The adapters in `district-assurance/stripe` send it
+  instead of `2026-09-30.endive`, and refuse the old one when it is given as `apiVersion`.
+- **`fetchStripeClient` talks to `https://api.stripe.com` only.** A test that points it at a local
+  fake passes the new `allowLoopbackForTests` option.
+- **`createEngine` does not take the published test key.** A test that used `TEST_KNOWLEDGE_KEY` with
+  it uses `createTestEngine`, or a key of its own.
+- **`confirmIntake` takes the digest that `intakeReadBack` returned.** That digest is now bound to
+  its call. A host that passes it on changes nothing; the digest of `buildReadBack` is not accepted.
+- **`monthlyReport` verifies the ledger it reads** and answers `precondition_failed` when the chain
+  does not verify. It counts a withdrawn access grant once.
+- **`deliverDuressAlerts` says when it has nobody to tell.** On an engine without a `duressNotifier`
+  it answers `precondition_failed` for a call that owes an alert, where it used to answer 0.
+- **Long numbers in ledger detail.** A card number is refused as a number and as an object key, as it
+  already was in text, and so is an integer too large for JavaScript to hold exactly. Write long ids
+  as text.
+- **`checkReceipt` and `verifyReceipt` take receipts only.** Another signed document of a different
+  shape is not read as one. Every receipt the engine has issued still verifies.
+- **The `chargeSavedCard` placeholder is gone from the pay exports.** It only threw
+  `NotImplementedError`; use the engine's `chargeSavedCard`.
+- **The demo asks for a texted code** for its deposits and its door, and limits how many runs and
+  uploads it takes at once. `npm run demo:e2e` stays local, because it needs a Stripe test key.
 
 ### Fixed
 
-- **The reference server reads one upload of a link at a time.** Two uploads on the same upload
-  link were both read into memory, and only then was the second one turned away. The second now
-  gets its answer (503, try again) before its file is read. At most 8 uploads run at once
-  (`uploads.activeMax`); one more gets a 503 and can use its link later. An upload whose client is
-  gone before its file is read ends there and leaves its link unspent; it used to wait for ever. A
-  scan that has not answered after 60 seconds counts as failed (503, ask for a new link), and its
-  upload no longer takes up a place.
-- **The demo UI checks each ledger entry once.** Every view of a run copied and checked the ledger
-  of all runs again. A view now asks for the entries written since the last one, and says that the
-  chain is broken when the ledger has become shorter or ends in another entry; it then shows the
-  entries the ledger holds now. One visitor can start 500 calls and all visitors together 5,000
-  before the server has to be restarted; the first step of a run after that answers 429
-  (`demo_full`), the page says so, and its step buttons are off.
-- **A dispute outcome with a malformed account is refused.** `applyDisputeOutcome` now throws
-  `invalid_input` when `account` is given and is not text, `null` included, as `applyRefundOutcome`
-  already did. It used to answer `{applied: false}`, so a host that sent `null` for a platform
-  payment lost the dispute without an error. Leave `account` out for the platform's own events.
-- **The carrier check works on a call saved by an older version.** A call stored before Badge kept
-  its callback state made `checkCarrier` throw a `TypeError`. It now reads such a call as one that
-  asked for no callback, and asks the carrier about the number on file.
-- **The server of `npm run demo:e2e` waits for you to pay.** Its payment step answered `503 timeout`
-  after 10 seconds, and so did reading the run back, while the person was still on the Stripe page.
-  The server now gives a request 20 minutes, longer than the payment link lives. A browser may stop
-  waiting sooner.
-- **The simulator can answer more forms.** `district-assurance simulate` answered every number with
-  1, every date with the same day and every text with the same words, so a form whose required field
-  asked for more was never filed, and nothing said which field. A sample number or date now uses the
-  field's `min` or `max` when it has to. For any field, a script file can give the answer,
-  `{"answers": {"postcode": "K1A 0B1"}}`, and the simulator notes a key that matches no field. Where
-  no sample fits a required field, as with most `pattern`s or a bound that needs an exponent, the run
-  now names the field. The flow is then abandoned and the exit code is 0, both as before.
-- **The simulator runs forms with a sensitive field.** `district-assurance simulate` refused them
-  for want of a `fieldCipher` adapter, which a config file cannot give. It now uses a fake one, and
-  prints that a sensitive answer was taken, never the answer. Your engine still needs its own.
-- **`validateConfig` without a registry answers a problem, not a crash.** It threw a `TypeError`,
-  though it promises never to throw. It now returns one sentence that says so, and `configProblems`
-  gives the same problem with the code `config.no_registry`. The README shows how to build a registry
-  where no engine runs, for example in the service that saves configs.
-- **"X as in x-ray" is understood.** After "as in" or "for" ("comme" in French), a two-word name of
-  the same letter now confirms it: "x-ray", "double u", "i grec". Such an answer used to be
-  unusable, so the caller was asked again.
-- **An older Node.js is told which version is needed.** On one without `crypto.argon2` (before
-  24.7), loading the package failed with "does not provide an export named 'argon2'". It now fails
-  with "district-assurance needs Node.js 24.19 or later" and the version running.
-- **Every hard lock is in the ledger and told.** A lock reached by an entry that did not count
-  (the call ended, or verification restarted, while it was judged, or its judge threw) is now
-  written as `verification.locked` and told to the `Notifier`, naming the counter that entry
-  counted.
-- **The demo UI's Stripe webhooks take only its own secrets.** `npm run ui` and `npm run demo`
-  make random signing secrets at each start and sign their scripted events with them, so the
-  webhook routes no longer accept the secret the demo used to publish. The `DEMO_SECRET` and
-  `DEMO_CONNECT_SECRET` exports of the example's `script.ts` are gone; a world's secrets are its
-  `stripeSecrets` (#204).
-- **Each demo run is its visitor's.** Starting a run answers a run key once, and the run is read
-  or stepped only with it (the page sends it as `X-Run-Key`), so a run's id alone no longer
-  opens it. Each visitor holds 3 runs at most beside the shared pool of 20: a visitor who
-  already holds 3 replaces their own oldest with a new one (#205).
-- **Card numbers read with hesitation sounds are redacted.** Redaction and live detection now
-  join the digits of a number across one hesitation sound ("4111 um 1111", "euh", "eh"), so a
-  card number read that way is removed whole. Digits are still not joined across words such as
-  "and", so amounts and references read side by side stay apart.
-- **The amount a caller hears is the amount Stripe charges, in every currency.** The read-back, the
-  payment text and email, and the receipt page showed some currencies, such as ISK, HUF, UGX, COP
-  and IDR, 100 times too high. They now use the decimals Stripe charges in. A currency the engine
-  does not know the decimals of is refused, and so is an amount the currency does not allow: ISK,
-  HUF, TWD and UGX amounts must end in 00, and BHD, JOD, KWD, OMR and TND amounts in 0. A config
-  with such a step passed before and is now reported when it is checked; SPEC.md, section 14, has
-  the list (#240).
-- **Calls and receipts saved before that change are safe to keep.** An amount read back before the
-  update is refused until it is read back again, also when the caller had confirmed it, since they
-  may have heard another amount: a host with calls in progress during the update gets
-  `precondition_failed` and calls `readBackPayment` again. A payment request that was never sent is
-  checked before it is resumed, and can still be cancelled. The receipt page shows the recorded
-  number with "minor units" for a currency the engine does not know. The public type `AmountQuote`
-  has a new optional field for this, `currencyFormat` (#240).
-- **A flow with a missing step is refused when the config is checked.** `validateConfig` and
-  `configProblems` now report a `steps` list with a hole, which a host's own JavaScript can make
-  (JSON cannot). Such a config used to pass, and every start of that flow then threw a
-  `TypeError` (#241).
+- **A synthetic voice score also applies to what the call was given before it.** A host that passes
+  such scores (`reportSyntheticVoice`) sees this: when a score puts doors out of the call's reach, a
+  grant nobody has used yet is withdrawn at its controller, where the controller offers `revoke`, and
+  recorded as `access.level_lowered`. A step-up token for a level the call no longer has is refused
+  (`not_authorized`).
+- **Withdrawing a grant that is on its way to its door.** The controller is asked at once and again
+  after the door has answered, with a second idempotency key, so the ledger can have two
+  `access.revoked` entries for one grant. `grantAccess` answers after the second request: give
+  `revoke` a timeout, as `unlock` has. Several controllers are asked at the same time.
+- **A taint is recorded on an engine with Gate off too**, when the call still has an access grant from
+  another engine.
+- **The amount a caller hears is the amount Stripe charges, in every currency.** Some, such as ISK,
+  HUF, UGX, COP and IDR, were read and shown 100 times too high (#240).
+- **Card numbers read with a hesitation sound are redacted.** "4111 um 1111", "euh" and "eh" no longer
+  split a number.
+- **"X as in x-ray" is understood**, and so are "double u" and "i grec". The caller was asked again
+  before.
+- **A dispute outcome with a malformed account is refused** with `invalid_input`, `null` included.
+  Leave `account` out for the platform's own events.
+- **The carrier check works on a call saved by an older version.** It threw a `TypeError`.
+- **Every hard lock is in the ledger and told to the `Notifier`**, also one reached while the call was
+  ending.
+- **A late answer to a saved-card charge is kept for a day** when the ledger fails at that moment
+  (#212).
+- **`validateConfig` answers a problem, not a crash,** when it gets no registry, and reports a `steps`
+  list with a hole (#241).
+- **The simulator answers more forms.** It respects a field's `min` and `max`, takes answers from a
+  script file, names a required field it cannot fill, and runs forms with a sensitive field.
+- **An older Node.js is told which version is needed**: 24.19 or later.
 
 ## [1.0.0] - 2026-11-28
 

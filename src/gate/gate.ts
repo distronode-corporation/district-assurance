@@ -30,6 +30,7 @@ import type { AssuranceLevel } from "../core/policy.ts";
 import type { CallDraft, EngineRuntime } from "../core/runtime.ts";
 import { isDenseArray, isIntegerIn, isObject, isStringArray, unknownKeys } from "../core/shape.ts";
 import { signDocument } from "../prove/receipt.ts";
+import { restsOnSpokenAnswer } from "../verify/badge.ts";
 import { accessGrantDigest, MAX_ACCESS_GRANT_SECONDS } from "./access.ts";
 
 export const GATE = "gate";
@@ -81,6 +82,10 @@ export interface AccessRecord {
   /** The digest of the signed grant (computed by the engine) and its key id, written just before it is sent. */
   digest: string | null;
   kid: string | null;
+  /** Set when the verification behind the grant reached the door only with a spoken answer. */
+  spoken?: true;
+  /** Set when a taint or a synthetic voice score found the grant at its door: withdrawn once more after the door's answer. */
+  withdraw?: true;
 }
 
 export interface GateSlice {
@@ -290,23 +295,33 @@ export async function grantAccess(rt: EngineRuntime, callId: string, input?: { t
     // may not have moved: record that, and never send this grant again.
     answer = "lost";
   }
-  return rt.update(callId, (draft) => {
-    const g = find(draft, record.grantId);
-    // Settled meanwhile (the call ended, or another process found it stale): it stays as it is.
-    if (g.status === "reserved") {
-      if (answer === "lost" || answer === "malformed") {
-        g.status = "unknown";
-        draft.emit("access.unknown", "code", { grantId: g.grantId, digest, kid: grant.kid, reason: answer === "lost" ? "answer_lost" : "malformed_answer" });
-      } else if (answer.outcome === "delivered") {
-        Object.assign(g, { status: "delivered", confirmed: answer.confirmed, providerRef: answer.providerRef });
-        draft.emit("access.delivered", "code", { grantId: g.grantId, digest, kid: grant.kid, confirmed: answer.confirmed });
-      } else {
-        g.status = "refused";
-        draft.emit("access.refused", "code", { grantId: g.grantId, digest, kid: grant.kid, reason: reasonCode(answer.reason) });
+  // A taint or a score that landed while the grant was at its door asked for it back then, maybe
+  // before the door had it, which withdraws nothing. So it is asked for once more now, unless the
+  // door certainly did not act. Also when the write was saved and its ledger flush failed.
+  const again: AccessRecord[] = [];
+  try {
+    return await rt.update(callId, (draft) => {
+      const g = find(draft, record.grantId);
+      // Settled meanwhile (the call ended, or another process found it stale): it stays as it is.
+      if (g.status === "reserved") {
+        if (answer === "lost" || answer === "malformed") {
+          g.status = "unknown";
+          draft.emit("access.unknown", "code", { grantId: g.grantId, digest, kid: grant.kid, reason: answer === "lost" ? "answer_lost" : "malformed_answer" });
+        } else if (answer.outcome === "delivered") {
+          Object.assign(g, { status: "delivered", confirmed: answer.confirmed, providerRef: answer.providerRef });
+          draft.emit("access.delivered", "code", { grantId: g.grantId, digest, kid: grant.kid, confirmed: answer.confirmed });
+        } else {
+          g.status = "refused";
+          draft.emit("access.refused", "code", { grantId: g.grantId, digest, kid: grant.kid, reason: reasonCode(answer.reason) });
+        }
       }
-    }
-    return { grantId: g.grantId, status: g.status as AccessResult["status"], confirmed: g.confirmed };
-  });
+      again.length = 0; // a write that lost its race runs again
+      if (g.withdraw === true && g.status !== "refused") again.push(structuredClone(g));
+      return { grantId: g.grantId, status: g.status as AccessResult["status"], confirmed: g.confirmed };
+    });
+  } finally {
+    await revokeTainted(rt, callId, again, "revoke_after_unlock");
+  }
 }
 
 /** The body of a grant as the engine signs it, from its record. */
@@ -327,43 +342,49 @@ function grantBody(rt: EngineRuntime, record: AccessRecord): AccessGrantBody {
 }
 
 /**
- * In the taint's own write: every grant of the call that may still be acted on (signed and not
- * expired: at its door, delivered, or answered unknown) is written down with the taint, and
- * returned, for `revokeTainted`. A taint never pulls back a door that already opened.
+ * In the own write of a taint, or of a synthetic voice score that puts doors out of the call's
+ * reach (`access.level_lowered`): every grant of the call that may still be acted on (signed and not
+ * expired: at its door, delivered, or answered unknown), of those `which` names, is written down with
+ * it, and returned, for `revokeTainted`. Neither pulls back a door that already opened.
  */
-export function noteTaintedGrants(rt: EngineRuntime, draft: CallDraft): AccessRecord[] {
+export function noteTaintedGrants(rt: EngineRuntime, draft: CallDraft, event: "access.tainted" | "access.level_lowered" = "access.tainted", which: (g: AccessRecord) => boolean = () => true): AccessRecord[] {
   const slice = draft.record.modules[GATE] as unknown as GateSlice | undefined;
   if (slice === undefined) return [];
   const now = Date.parse(rt.now());
-  const live = slice.grants.filter((g) => g.digest !== null && g.status !== "failed" && g.status !== "refused" && Date.parse(g.expiresAt) > now);
+  const live = slice.grants.filter((g) => g.digest !== null && g.status !== "failed" && g.status !== "refused" && Date.parse(g.expiresAt) > now && which(g));
   for (const g of live) {
     const controller = controllerOf(rt, g.controller);
-    draft.emit("access.tainted", "system", { grantId: g.grantId, digest: g.digest!, status: g.status, revocable: controller !== null && typeof controller.revoke === "function" });
+    draft.emit(event, "system", { grantId: g.grantId, digest: g.digest!, status: g.status, revocable: controller !== null && typeof controller.revoke === "function" });
+    if (g.status === "reserved") g.withdraw = true;
   }
   return structuredClone(live);
 }
 
 /**
- * After the taint: asks each tainted grant's controller to withdraw it, once, where it can
- * (`AccessController.revoke`), and records each answer. One that cannot is left to expire; a
- * revoke that throws is recorded as failed, and the taint stands either way.
+ * After that write: asks the controller of each of those grants to withdraw it, where it can
+ * (`AccessController.revoke`), and records its answer. All are asked at the same time and each answer
+ * is written when it comes, one write at a time: a slow door neither keeps a code at another one
+ * alive nor hides its answer. One that cannot is left to expire; a revoke that throws is recorded as
+ * failed, and what the write did stands either way. `request` names it in the idempotency key: after
+ * the taint or the score, or once more after the door's answer.
  */
-export async function revokeTainted(rt: EngineRuntime, callId: string, grants: readonly AccessRecord[]): Promise<void> {
-  const outcomes: Array<{ grantId: string; outcome: "revoked" | "failed" }> = [];
-  for (const g of grants) {
+export async function revokeTainted(rt: EngineRuntime, callId: string, grants: readonly AccessRecord[], request: "revoke" | "revoke_after_unlock" = "revoke"): Promise<void> {
+  let last: Promise<unknown> = Promise.resolve();
+  const ask = async (g: AccessRecord): Promise<void> => {
     const controller = controllerOf(rt, g.controller);
-    if (controller === null || typeof controller.revoke !== "function") continue;
+    if (controller === null || typeof controller.revoke !== "function") return;
+    let outcome: "revoked" | "failed" = "revoked";
     try {
-      await controller.revoke({ grant: grantBody(rt, g), target: g.ref, callId, idempotencyKey: rt.idempotencyKey(callId, g.grantId, "revoke") });
-      outcomes.push({ grantId: g.grantId, outcome: "revoked" });
+      await controller.revoke({ grant: grantBody(rt, g), target: g.ref, callId, idempotencyKey: rt.idempotencyKey(callId, g.grantId, request) });
     } catch {
-      outcomes.push({ grantId: g.grantId, outcome: "failed" });
+      outcome = "failed";
     }
-  }
-  if (outcomes.length === 0) return;
-  await rt.update(callId, (draft) => {
-    for (const o of outcomes) draft.emit("access.revoked", "system", o);
-  });
+    const written = last.then(() => rt.update(callId, (draft) => draft.emit("access.revoked", "system", { grantId: g.grantId, outcome })));
+    last = written.catch(() => undefined);
+    await written;
+  };
+  const failed = (await Promise.allSettled(grants.map(ask))).find((r) => r.status === "rejected");
+  if (failed !== undefined) throw failed.reason;
 }
 
 /** The one write that reserves a grant: checked against the call, the step, the scope and the limits. */
@@ -410,6 +431,7 @@ function reserve(rt: EngineRuntime, draft: CallDraft, input: { target: string; l
     providerRef: null,
     digest: null,
     kid: null,
+    ...(restsOnSpokenAnswer(rt.policy, draft.record, ENTRY_SCOPE, now) ? { spoken: true as const } : {}),
   };
   slice.grants.push(record);
   draft.emit("access.issued", "code", {
@@ -426,8 +448,9 @@ function reserve(rt: EngineRuntime, draft: CallDraft, input: { target: string; l
 
 /** The access controller by name: own properties only, and only an object with an unlock function. */
 function controllerOf(rt: EngineRuntime, name: string): AccessController | null {
-  const all = rt.adapter("access");
-  const found = Object.hasOwn(all, name) ? all[name] : undefined;
+  // An engine with Gate off may have no access adapter, and may still taint or score a call with live grants.
+  const all: Readonly<Record<string, AccessController>> | undefined = rt.adapter("access");
+  const found = all !== undefined && Object.hasOwn(all, name) ? all[name] : undefined;
   return typeof found?.unlock === "function" ? found : null;
 }
 

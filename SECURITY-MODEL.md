@@ -386,9 +386,15 @@ whose speech vendor scores how likely a voice is synthetic passes the score in
 (`reportSyntheticVoice`), judged against that vendor's own two thresholds in Badge's settings.
 Above the first, a spoken answer stops counting toward a level; above the second, the call is
 held to level 1, so no money, contact or access scope is reachable. The cap applies at once, to a
-grant already issued too; the call keeps its highest band, so a later, lower score lifts nothing;
-and a score can only lower a level, never raise one or stand in for a factor (tested). The ledger
-records the vendor and the band, never the audio or the score; the receipt records neither,
+grant already issued too; the call keeps its highest band, so a later, lower score lifts nothing.
+What the call was given before and has not used yet goes with it: a door's controller is asked to
+withdraw the grant, and once more after its answer when it had not answered yet, a texted door code
+stops working, and a step-up token is refused. Above the first threshold that goes for a door grant
+that rested on a spoken answer, also when another account was named on the call since, and for every
+one when what is left does not reach the level a door asks for now, step-up rules included (tested).
+A door that opened stays opened, and a grant at a controller that cannot withdraw one runs to its
+expiry. A score can only lower a level, never raise one or stand in for a factor (tested). The
+ledger records the vendor and the band, never the audio or the score; the receipt records neither,
 because a receipt can reach the caller and would tell an attacker their voice was caught, and a
 capped call's receipt lists only the methods that support the level it shows, so it reads like an
 honestly lower-level one; the ledger, which the business sees and the caller does not, keeps every

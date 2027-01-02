@@ -647,6 +647,49 @@ describe("step-up: the end of the call", () => {
     }
   });
 
+  it("refuses a token whose call a synthetic voice score held to level 1 since, before and after the call ends", async () => {
+    for (const end of [false, true]) {
+      const t = stepUpSetup({ patch: (c) => Object.assign(c.modules.badge!.settings as object, { syntheticVoice: { acme: { spokenKnowledgeAbove: 0.5, levelOneAbove: 0.8 } } }) });
+      const callId = await webVerified(t, null);
+      const { token } = await t.engine.issueStepUpToken(callId, { nonce: NONCE, site: "portal" });
+      await t.engine.reportSyntheticVoice(callId, { score: 0.95, vendor: "acme" });
+      assert.equal(await t.engine.authorize(callId, "entry.sign_in"), false);
+      if (end) await t.engine.endCall(callId);
+      assert.deepEqual(await t.engine.exchangeStepUpToken(token, portal), { ok: false, reason: "not_authorized" }, `ended: ${end}`);
+    }
+  });
+
+  it("refuses a token for a sign-in a rule raised to level 3, once a score leaves the call at level 2, before and after the call ends", async () => {
+    for (const end of [false, true]) {
+      const t = stepUpSetup({
+        patch: (c) => {
+          Object.assign(c.modules.badge!.settings as object, { syntheticVoice: { acme: { spokenKnowledgeAbove: 0.5, levelOneAbove: 0.8 } } });
+          c.policy.spoken = { fields: { postal_code: "ca_postal_code" }, maxAttemptsPerCall: 2 };
+          c.policy.levels[1]!.anyOf.push(["text_code", "photo_id"]);
+          c.policy.levels[2]!.anyOf = [["spoken_knowledge", "photo_id"]];
+          c.policy.stepUp = [{ name: "sign_in_watched", scope: "entry.sign_in", level: 3, signal: "sign_in_watched" }];
+        },
+      });
+      const { callId } = await t.engine.startCall({});
+      await t.engine.beginVerification(callId, { accountNumber: ACCOUNT });
+      await t.engine.submitKeypad(callId, { dob: DOB });
+      await t.engine.checkCarrier(callId);
+      const stored = (await t.sessions.get("ws_test", callId))!;
+      const record = structuredClone(stored.record) as unknown as CallRecord;
+      const at = t.clock.now().toISOString();
+      for (const kind of ["spoken_knowledge", "photo_id", "text_code"]) record.state.factors.push({ kind, passed: true, at });
+      assert.equal((await t.sessions.compareAndSet("ws_test", callId, stored.version, record as unknown as JsonValue)).ok, true);
+      assert.equal((await t.engine.finishVerification(callId)).level, 3);
+      await t.engine.raiseSignal(callId, "sign_in_watched");
+      const { token } = await t.engine.issueStepUpToken(callId, { nonce: NONCE, site: "portal" });
+      await t.engine.reportSyntheticVoice(callId, { score: 0.6, vendor: "acme" });
+      assert.equal((await t.engine.state(callId)).level, 2);
+      assert.equal(await t.engine.authorize(callId, "entry.sign_in"), false);
+      if (end) await t.engine.endCall(callId);
+      assert.deepEqual(await t.engine.exchangeStepUpToken(token, portal), { ok: false, reason: "not_authorized" }, `ended: ${end}`);
+    }
+  });
+
   it("G: lists the call's tokens on the receipt as they stood at the end, still at version 1", async () => {
     const t = endSetup();
     const { callId } = await issued(t);
